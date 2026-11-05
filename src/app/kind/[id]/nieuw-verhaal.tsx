@@ -8,7 +8,7 @@ import { PillButton, T } from '@/components/plank';
 import { images } from '@/data/images';
 import { minutes, stories, storySeconds } from '@/data/stories';
 import { useReader } from '@/hooks/useReader';
-import { useApp } from '@/state/AppState';
+import { kindportaal, useApp } from '@/state/AppState';
 import { plank } from '@/theme';
 
 export default function NieuwVerhaal() {
@@ -64,12 +64,12 @@ export default function NieuwVerhaal() {
             icon="play-24"
             onPress={() => {
               setActiveStory(child.id, story.id);
-              router.replace({ pathname: '/kind/[id]/luisteren', params: { id: child.id } });
+              router.replace({ pathname: '/kind/[id]/lopen', params: { id: child.id } });
             }}
           />
           <Pressable
             accessibilityRole="button"
-            onPress={() => router.dismissTo({ pathname: '/kind/[id]/verhalen', params: { id: child.id } })}
+            onPress={() => router.dismissTo(kindportaal(child.id))}
             style={{ paddingVertical: 6 }}
           >
             <T size={16} weight="extra" color={plank.title} center>

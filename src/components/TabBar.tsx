@@ -1,20 +1,29 @@
+import { Image } from 'expo-image';
 import type { BottomTabBarProps } from 'expo-router/js-tabs';
 import React from 'react';
-import { Pressable, View } from 'react-native';
-import { useApp } from '@/state/AppState';
-import { plank } from '@/theme';
+import { Pressable, Text, View } from 'react-native';
+import { images, ImageKey } from '@/data/images';
+import { colors, fonts, plank } from '@/theme';
 import { Glyph, GlyphName } from './Glyph';
 import { T } from './plank';
 
-const TABS: Record<string, { label: string; icon: GlyphName }> = {
+function useTabPress({ state, emitter, navigateToTab }: BottomTabBarProps) {
+  return (routeKey: string, focused: boolean) => {
+    const event = emitter.emit({ type: 'tabPress', target: routeKey, canPreventDefault: true });
+    if (!focused && !event.defaultPrevented) navigateToTab(routeKey);
+  };
+}
+
+const PARENT_TABS: Record<string, { label: string; icon: GlyphName }> = {
   index: { label: 'Vandaag', icon: 'house-22' },
   verhalen: { label: 'Verhalen', icon: 'book-open-22' },
-  ouders: { label: 'Ouders', icon: 'lock-22' },
+  overzicht: { label: 'Ouders', icon: 'lock-22' },
 };
 
-export function TabBar({ state, emitter, navigateToTab, insets }: BottomTabBarProps) {
-  const { setParentUnlocked } = useApp();
-  const current = state.routes[state.index]?.name;
+/** Tabbalk van de ouderomgeving, zoals in het ontwerp. */
+export function TabBar(props: BottomTabBarProps) {
+  const { state, insets } = props;
+  const press = useTabPress(props);
 
   return (
     <View
@@ -31,16 +40,9 @@ export function TabBar({ state, emitter, navigateToTab, insets }: BottomTabBarPr
       }}
     >
       {state.routes.map((route, i) => {
-        const tab = TABS[route.name];
+        const tab = PARENT_TABS[route.name];
         if (!tab) return null;
         const focused = i === state.index;
-        const onPress = () => {
-          const event = emitter.emit({ type: 'tabPress', target: route.key, canPreventDefault: true });
-          if (focused || event.defaultPrevented) return;
-          // Wie de ouderomgeving verlaat, moet de volgende keer opnieuw de pincode invullen.
-          if (current === 'ouders') setParentUnlocked(false);
-          navigateToTab(route.key);
-        };
         return (
           <Pressable
             key={route.key}
@@ -48,7 +50,7 @@ export function TabBar({ state, emitter, navigateToTab, insets }: BottomTabBarPr
             accessibilityRole="tab"
             accessibilityState={{ selected: focused }}
             accessibilityLabel={tab.label}
-            onPress={onPress}
+            onPress={() => press(route.key, focused)}
             style={{ flex: 1, alignItems: 'center', gap: 3 }}
           >
             <View
@@ -66,6 +68,63 @@ export function TabBar({ state, emitter, navigateToTab, insets }: BottomTabBarPr
             <T size={12} weight={focused ? 'extra' : 'semi'} color={focused ? plank.accent : plank.text} leading={1.35}>
               {tab.label}
             </T>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
+const KID_TABS: Record<string, { label: string; image: ImageKey }> = {
+  index: { label: 'Avontuur', image: 'bospad' },
+  stickers: { label: 'Stickers', image: 'pip' },
+};
+
+/** Tabbalk van het kindportaal: grote plaatjes, zodat kinderen die nog niet lezen ook weten waar ze heen gaan. */
+export function KidTabBar(props: BottomTabBarProps) {
+  const { state, insets } = props;
+  const press = useTabPress(props);
+
+  return (
+    <View
+      role="tablist"
+      style={{
+        flexDirection: 'row',
+        paddingTop: 10,
+        paddingBottom: Math.max(insets.bottom, 12),
+        paddingHorizontal: 24,
+        backgroundColor: colors.card,
+        borderTopWidth: 1,
+        borderTopColor: colors.line,
+      }}
+    >
+      {state.routes.map((route, i) => {
+        const tab = KID_TABS[route.name];
+        if (!tab) return null;
+        const focused = i === state.index;
+        return (
+          <Pressable
+            key={route.key}
+            role="tab"
+            accessibilityRole="tab"
+            accessibilityState={{ selected: focused }}
+            accessibilityLabel={tab.label}
+            onPress={() => press(route.key, focused)}
+            style={{ flex: 1, alignItems: 'center', gap: 4 }}
+          >
+            <Image
+              source={images[tab.image]}
+              style={{
+                width: 54,
+                height: 54,
+                borderRadius: 27,
+                borderWidth: 4,
+                borderColor: focused ? colors.orange : colors.card,
+                opacity: focused ? 1 : 0.6,
+              }}
+              contentFit="cover"
+            />
+            <Text style={{ fontFamily: fonts.bodyExtra, fontSize: 15, color: focused ? colors.clay : colors.muted }}>{tab.label}</Text>
           </Pressable>
         );
       })}

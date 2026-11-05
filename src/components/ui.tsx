@@ -1,7 +1,7 @@
 import { Image } from 'expo-image';
 import React from 'react';
 import { Pressable, StyleProp, StyleSheet, Text, TextProps, View, ViewStyle } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { Edge, SafeAreaView } from 'react-native-safe-area-context';
 import Svg, { Circle } from 'react-native-svg';
 import { avatars, AvatarKey } from '@/data/images';
 import { colors, fonts } from '@/theme';
@@ -21,13 +21,16 @@ export function Screen({
   children,
   dark,
   style,
+  edges,
 }: {
   children: React.ReactNode;
   dark?: boolean;
   style?: StyleProp<ViewStyle>;
+  /** Zonder 'bottom' als er een tabbalk onder het scherm staat. */
+  edges?: Edge[];
 }) {
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: dark ? colors.night : colors.cream }}>
+    <SafeAreaView edges={edges} style={{ flex: 1, backgroundColor: dark ? colors.night : colors.cream }}>
       <View style={[{ flex: 1, paddingHorizontal: 20, paddingTop: 12, paddingBottom: 20, gap: 18 }, style]}>{children}</View>
     </SafeAreaView>
   );

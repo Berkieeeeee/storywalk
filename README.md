@@ -28,8 +28,8 @@ Op iOS werkt de stappenteller in Expo Go op een echte iPhone (niet in de simulat
 | Requirement | Waar |
 | --- | --- |
 | Accountsysteem | `src/app/ouder/account-maken.tsx`: ouder maakt een account met naam en pincode, en een eerste kindprofiel |
-| Ouderlijk toezicht | Tab Ouders of 'Voor ouders': pincode, dan het overzicht met stapjes, luistertijd en dagdoel (`src/components/ouder.tsx`). Daaronder `src/app/ouder/kind.tsx` (profiel, opdrachten, kinderen toevoegen en verwijderen) en `src/app/ouder/toezicht.tsx` (oudercode wijzigen, luistertijd, privacy) |
-| Gebruiksvriendelijke interface | Een vaste tabbalk onderin (Vandaag, Verhalen, Ouders), grote knoppen, voetjes in plaats van getallen op het avonturenpad en voorleesknoppen voor kinderen die nog niet lezen |
+| Ouderlijk toezicht | 'Voor ouders' en de pincode openen de ouderomgeving (`src/app/ouder/(tabs)/`): Vandaag, Verhalen en het ouderoverzicht met stapjes, luistertijd en dagdoel. Daaronder `src/app/ouder/kind.tsx` (profiel, opdrachten, kinderen toevoegen en verwijderen) en `src/app/ouder/toezicht.tsx` (oudercode wijzigen, luistertijd, privacy) |
+| Gebruiksvriendelijke interface | Een eigen kindportaal (`src/app/kind/[id]/(tabs)/`) met grote plaatjes: het avonturenpad en een stickerboek, en een tabbalk met plaatjes in plaats van woorden. Voetjes in plaats van getallen en voorleesknoppen voor kinderen die nog niet lezen |
 | Audioboeken afspelen | `src/app/kind/[id]/luisteren.tsx`: luisterboekspeler met pauze, 15 seconden terug of vooruit en een hoofdstukkenlijst. Voorlezen gaat met `expo-speech` in het Nederlands (`src/hooks/useReader.ts`) |
 | Voortgang bijhouden | `src/state/AppState.tsx`: hoofdstuk per verhaal, stapjes en luistertijd per dag en stickers, opgeslagen met AsyncStorage |
 | Stappenteller | `src/hooks/useStepCounter.ts` met `Pedometer` uit `expo-sensors` |
@@ -39,22 +39,25 @@ Op iOS werkt de stappenteller in Expo Go op een echte iPhone (niet in de simulat
 
 ```
 Welkom ── Account maken ──> Wie gaat er lopen?
-Wie gaat er lopen? ── kind ──> tabbalk: Vandaag | Verhalen | Ouders
-                   ── Voor ouders ──> pincode ──> ouderomgeving
 
-Vandaag    stapjes-kaart ──> Avonturenpad ── Ga lopen ──> Loopmodus
-           Luister verder ──> Luisterboek
-           Straks: … ──> Verhalen
-           figuurtje rechtsboven ──> Wie gaat er lopen?
-Verhalen   Luisteren ──> Luisterboek
-Ouders     pincode ──> overzicht ──> Kindaccount beheren / Ouderlijk toezicht
+Wie gaat er lopen? ── kind ──> KINDPORTAAL   tabbalk: Avontuur | Stickers
+                   ── Voor ouders ──> pincode ──> OUDEROMGEVING   tabbalk: Vandaag | Verhalen | Ouders
 
-Luisterboek  te weinig stapjes ──> Ga lopen (loopmodus), daarna vertelt Pip vanzelf verder
-             opdracht in het hoofdstuk ──> Opdracht
-             laatste hoofdstuk ──> Goed gedaan! (sticker) ──> Vandaag
+Kindportaal
+  Avontuur   verhaal kiezen op het pad, Ga lopen ──> Loopmodus ──> Opdracht ──> Goed gedaan! (sticker)
+  Stickers   volgende sticker, voetjes van vandaag en het stickerboek
+  figuurtje linksboven ──> Wie gaat er lopen?
+  genoeg stapjes voor een nieuw verhaal ──> Hoera, een nieuw verhaal!
+
+Ouderomgeving
+  Vandaag    stapjes en luisterverhaal van het gekozen kind, Luister verder ──> Luisterboek
+  Verhalen   Luisteren ──> Luisterboek
+  Ouders     overzicht ──> Kindaccount beheren / Ouderlijk toezicht
+  figuurtje rechtsboven ──> ander kind bekijken
+  slotje ──> vergrendelen, terug naar Wie gaat er lopen?
 ```
 
-Wie de tab Ouders verlaat, moet de volgende keer opnieuw de pincode invullen.
+Wie de ouderomgeving verlaat, moet de volgende keer opnieuw de pincode invullen.
 
 ## Structuur
 
@@ -63,9 +66,10 @@ src/
   app/                 schermen (Expo Router)
     welkom.tsx
     kind/              kind kiezen
-      [id]/(tabs)/     tabbalk: Vandaag, Verhalen, Ouders
-      [id]/            luisterboek, nieuw verhaal, avonturenpad, loopmodus, opdracht, beloning
-    ouder/             account maken, ouderomgeving, kindaccount, ouderlijk toezicht
+      [id]/(tabs)/     kindportaal: avonturenpad en stickerboek
+      [id]/            loopmodus, opdracht, beloning, nieuw verhaal, luisterboek
+    ouder/(tabs)/      ouderomgeving: Vandaag, Verhalen, ouderoverzicht
+    ouder/             account maken, kindaccount, ouderlijk toezicht
   components/          knoppen, iconen, tabbalk, pincode en ouderonderdelen
   data/                verhalen, illustraties en datums
   hooks/               stappenteller en voorlezen

@@ -4,23 +4,30 @@ import React, { useState } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Glyph } from '@/components/Glyph';
+import { ChildHeader, NoChild } from '@/components/ouder';
 import { PillButton, T } from '@/components/plank';
 import { images } from '@/data/images';
 import { chapterStart, clock, minutes, stories, Story, storySeconds } from '@/data/stories';
-import { useNewStory } from '@/hooks/useNewStory';
 import { Child, isUnlocked, progressFor, useApp } from '@/state/AppState';
-import { useChildId } from '@/state/ChildId';
+import { useParentChild } from '@/state/ChildId';
 import { plank } from '@/theme';
 
-type Filter = 'alle' | 'jouw';
+type Filter = 'alle' | 'open';
 
 export default function Verhalenplank() {
-  const id = useChildId();
-  const { getChild } = useApp();
+  const { child } = useParentChild();
   const [filter, setFilter] = useState<Filter>('alle');
-  const child = getChild(id);
-  useNewStory(child);
-  if (!child) return null;
+
+  if (!child) {
+    return (
+      <SafeAreaView edges={['top']} style={{ flex: 1, backgroundColor: plank.paper }}>
+        <ScrollView contentContainerStyle={{ paddingHorizontal: 24, paddingTop: 14, gap: 13 }}>
+          <ChildHeader title="Verhalenplank" subtitle="Een wereld om naar te luisteren" size={28} />
+          <NoChild />
+        </ScrollView>
+      </SafeAreaView>
+    );
+  }
 
   const open = stories.filter((s) => isUnlocked(child, s));
   const locked = stories.filter((s) => !isUnlocked(child, s)).sort((a, b) => a.unlockAt - b.unlockAt);
@@ -28,16 +35,11 @@ export default function Verhalenplank() {
   return (
     <SafeAreaView edges={['top']} style={{ flex: 1, backgroundColor: plank.paper }}>
       <ScrollView contentContainerStyle={{ paddingHorizontal: 24, paddingTop: 14, paddingBottom: 20, gap: 13 }}>
-        <View style={{ gap: 3 }}>
-          <T size={28} weight="extra" color={plank.title}>
-            Verhalenplank
-          </T>
-          <T size={14}>Een wereld om naar te luisteren</T>
-        </View>
+        <ChildHeader title="Verhalenplank" subtitle="Een wereld om naar te luisteren" size={28} />
 
         <View role="tablist" style={{ flexDirection: 'row', gap: 4, padding: 5, borderRadius: 100, backgroundColor: plank.card }}>
           <FilterButton label="Alle verhalen" selected={filter === 'alle'} onPress={() => setFilter('alle')} />
-          <FilterButton label={`Van jou · ${open.length}`} selected={filter === 'jouw'} onPress={() => setFilter('jouw')} />
+          <FilterButton label={`Van ${child.name} · ${open.length}`} selected={filter === 'open'} onPress={() => setFilter('open')} />
         </View>
 
         {open.map((story) => (
@@ -97,7 +99,7 @@ function OpenStory({ child, story }: { child: Child; story: Story }) {
             {story.title}
           </T>
           <T size={13} color={plank.accent}>
-            {minutes(total)} • van jou
+            {minutes(total)} • van {child.name}
           </T>
           <PillButton label={p.done ? 'Opnieuw' : 'Luisteren'} icon="play-18" height={42} size={16} onPress={listen} />
         </View>
@@ -105,7 +107,7 @@ function OpenStory({ child, story }: { child: Child; story: Story }) {
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
         <Glyph name="headphones-15" />
         <T size={13} color={plank.accent} style={{ flex: 1 }}>
-          {p.done ? 'Uitgeluisterd. Je hebt de sticker!' : started ? `Je bent bij ${clock(position)} van ${clock(total)}` : 'Nog niet begonnen'}
+          {p.done ? 'Uitgeluisterd, sticker verdiend' : started ? `Je bent bij ${clock(position)} van ${clock(total)}` : 'Nog niet begonnen'}
         </T>
       </View>
     </View>

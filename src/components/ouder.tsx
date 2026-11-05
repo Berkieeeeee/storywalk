@@ -4,6 +4,7 @@ import { Alert, Platform, Pressable, ScrollView, View } from 'react-native';
 import { DAYS_SHORT, longDate } from '@/data/datum';
 import { chapterStart, clock, listenTime, stories, storySeconds } from '@/data/stories';
 import { Child, progressFor, todayKey, useApp } from '@/state/AppState';
+import { useParentChild } from '@/state/ChildId';
 import { plank } from '@/theme';
 import { Glyph } from './Glyph';
 import { Icon } from './Icon';
@@ -92,12 +93,101 @@ export function ParentGate({ onBack }: { onBack?: () => void }) {
   );
 }
 
-/** Overzicht voor ouders: stapjes, luistertijd, dagdoel en instellingen per kind. */
-export function ParentDashboard({ initialChildId, onLock }: { initialChildId?: string; onLock: () => void }) {
-  const { state, updateSettings } = useApp();
-  const [selectedId, setSelectedId] = useState(initialChildId);
+/** Kop van de ouder-tabs. Het figuurtje rechts is het kind dat je bekijkt; tik erop om te wisselen. */
+export function ChildHeader({ overline, title, subtitle, size = 30 }: { overline?: string; title: string; subtitle?: string; size?: number }) {
+  const { state } = useApp();
+  const { child, setChildId } = useParentChild();
   const [picking, setPicking] = useState(false);
-  const child = state.children.find((c) => c.id === selectedId) ?? state.children[0];
+  const canPick = state.children.length > 1;
+
+  return (
+    <View style={{ gap: 12 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+        <View style={{ gap: 3, flex: 1 }}>
+          {overline ? <T size={14}>{overline}</T> : null}
+          <T size={size} weight="extra" color={plank.title}>
+            {title}
+          </T>
+          {subtitle ? <T size={14}>{subtitle}</T> : null}
+        </View>
+        {child && (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={canPick ? `${child.name}, ander kind kiezen` : child.name}
+            disabled={!canPick}
+            onPress={() => setPicking((v) => !v)}
+            style={{ alignItems: 'center', gap: 2 }}
+          >
+            <View style={{ width: 52, height: 52, borderRadius: 26, backgroundColor: plank.peach, alignItems: 'center', justifyContent: 'center' }}>
+              <Avatar avatar={child.avatar} size={46} />
+            </View>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2 }}>
+              <T size={12} weight="extra" color={plank.accent}>
+                {child.name}
+              </T>
+              {canPick && (
+                <View style={{ transform: [{ rotate: picking ? '180deg' : '0deg' }] }}>
+                  <Glyph name="chevron-down-20" size={14} />
+                </View>
+              )}
+            </View>
+          </Pressable>
+        )}
+      </View>
+      {picking && child && (
+        <ChildList
+          current={child.id}
+          onPick={(id) => {
+            setChildId(id);
+            setPicking(false);
+          }}
+        />
+      )}
+    </View>
+  );
+}
+
+/** Melding in de ouderomgeving zolang er geen kind is. */
+export function NoChild() {
+  return (
+    <View style={{ borderRadius: 24, backgroundColor: plank.card, padding: 16, gap: 8 }}>
+      <T size={16} weight="extra" color={plank.title}>
+        Er is nog geen kind
+      </T>
+      <T size={13}>Voeg een kind toe om stapjes en verhalen bij te houden.</T>
+      <SettingLink icon="user-round-21" title="Kind toevoegen" hint="Naam en figuurtje" onPress={() => router.push('/ouder/kind')} />
+    </View>
+  );
+}
+
+/** Lijstje om een ander kind te kiezen, onder de kop van een ouderscherm. */
+export function ChildList({ current, onPick }: { current: string; onPick: (id: string) => void }) {
+  const { state } = useApp();
+  return (
+    <View style={{ borderRadius: 24, borderWidth: 1, borderColor: plank.line, backgroundColor: plank.cardSoft, paddingHorizontal: 15 }}>
+      {state.children.map((c, i) => (
+        <Pressable
+          key={c.id}
+          accessibilityRole="button"
+          accessibilityLabel={c.name}
+          accessibilityState={{ selected: c.id === current }}
+          onPress={() => onPick(c.id)}
+          style={{ flexDirection: 'row', alignItems: 'center', gap: 11, paddingVertical: 10, borderTopWidth: i === 0 ? 0 : 1, borderTopColor: plank.line }}
+        >
+          <Avatar avatar={c.avatar} size={30} />
+          <T size={15} weight={c.id === current ? 'extra' : 'semi'} color={c.id === current ? plank.title : plank.text}>
+            {c.name}
+          </T>
+        </Pressable>
+      ))}
+    </View>
+  );
+}
+
+/** Overzicht voor ouders: stapjes, luistertijd, dagdoel en instellingen per kind. */
+export function ParentDashboard({ child, onPickChild, onLock }: { child: Child | undefined; onPickChild: (id: string) => void; onLock: () => void }) {
+  const { state, updateSettings } = useApp();
+  const [picking, setPicking] = useState(false);
 
   return (
     <ScrollView contentContainerStyle={{ paddingHorizontal: 24, paddingTop: 12, paddingBottom: 24, gap: 16 }}>
@@ -137,32 +227,13 @@ export function ParentDashboard({ initialChildId, onLock }: { initialChildId?: s
           </Pressable>
 
           {picking && (
-            <View style={{ borderRadius: 24, borderWidth: 1, borderColor: plank.line, backgroundColor: plank.cardSoft, paddingHorizontal: 15 }}>
-              {state.children.map((c, i) => (
-                <Pressable
-                  key={c.id}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: c.id === child.id }}
-                  onPress={() => {
-                    setSelectedId(c.id);
-                    setPicking(false);
-                  }}
-                  style={{
-                    flexDirection: 'row',
-                    alignItems: 'center',
-                    gap: 11,
-                    paddingVertical: 10,
-                    borderTopWidth: i === 0 ? 0 : 1,
-                    borderTopColor: plank.line,
-                  }}
-                >
-                  <Avatar avatar={c.avatar} size={30} />
-                  <T size={15} weight={c.id === child.id ? 'extra' : 'semi'} color={c.id === child.id ? plank.title : plank.text}>
-                    {c.name}
-                  </T>
-                </Pressable>
-              ))}
-            </View>
+            <ChildList
+              current={child.id}
+              onPick={(id) => {
+                onPickChild(id);
+                setPicking(false);
+              }}
+            />
           )}
 
           <TodayCards child={child} />

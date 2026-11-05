@@ -4,7 +4,7 @@ import { Pressable, ScrollView, View } from 'react-native';
 import { Icon } from '@/components/Icon';
 import { Avatar, CircleButton, Screen, Txt } from '@/components/ui';
 import { useReader } from '@/hooks/useReader';
-import { useApp, vandaag } from '@/state/AppState';
+import { kindportaal, useApp } from '@/state/AppState';
 import { colors } from '@/theme';
 
 export default function KindKiezen() {
@@ -29,7 +29,7 @@ export default function KindKiezen() {
             key={c.id}
             accessibilityRole="button"
             accessibilityLabel={c.name}
-            onPress={() => router.push(vandaag(c.id))}
+            onPress={() => router.push(kindportaal(c.id))}
             style={({ pressed }) => ({
               flexDirection: 'row',
               alignItems: 'center',

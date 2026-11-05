@@ -59,8 +59,8 @@ export function isUnlocked(child: Child, story: Story) {
   return child.totalSteps >= story.unlockAt;
 }
 
-/** Het scherm Vandaag van een kind. De gegenereerde routetypes kennen /kind/[id] niet, omdat de tabs in een groep staan. */
-export function vandaag(childId: string) {
+/** Het kindportaal van een kind. De gegenereerde routetypes kennen /kind/[id] niet, omdat de tabs in een groep staan. */
+export function kindportaal(childId: string) {
   return `/kind/${childId}` as Href;
 }
 
