@@ -1,36 +1,49 @@
 import React from 'react';
-import { Pressable, StyleProp, Text, TextProps, View, ViewStyle } from 'react-native';
-import { fonts, plank } from '@/theme';
+import { Pressable, Text, TextProps, View } from 'react-native';
+import { plank } from '@/theme';
 import { Glyph, GlyphName } from './Glyph';
 
 // Bouwstenen voor de schermen uit het tweede ontwerp: Nunito, oranje koppen en witte kaarten.
 
 const weights = {
-  medium: fonts.medium,
-  semi: fonts.body,
-  bold: fonts.bodyBold,
-  extra: fonts.bodyExtra,
-  black: fonts.black,
+  medium: 'font-nunito-medium',
+  semi: 'font-nunito-semi',
+  bold: 'font-nunito-bold',
+  extra: 'font-nunito-extra',
+  black: 'font-nunito-black',
 };
 
-type TProps = TextProps & {
+const colors: Record<string, string> = {
+  [plank.paper]: 'text-plank-paper',
+  [plank.card]: 'text-plank-card',
+  [plank.cardSoft]: 'text-plank-cardSoft',
+  [plank.line]: 'text-plank-line',
+  [plank.peach]: 'text-plank-peach',
+  [plank.title]: 'text-plank-title',
+  [plank.accent]: 'text-plank-accent',
+  [plank.text]: 'text-plank-text',
+  [plank.textSoft]: 'text-plank-textSoft',
+  '#FFFFFF': 'text-white',
+  '#B3261E': 'text-danger',
+};
+
+type TProps = Omit<TextProps, 'style'> & {
   size?: number;
   weight?: keyof typeof weights;
   color?: string;
   center?: boolean;
+  className?: string;
   /** Regelhoogte als factor van de lettergrootte. */
   leading?: number;
 };
 
-export function T({ size = 16, weight = 'medium', color = plank.text, center, leading = 1.3, style, ...rest }: TProps) {
+export function T({ size = 16, weight = 'medium', color = plank.text, center, leading = 1.3, className = '', ...rest }: TProps) {
+  const colorClass = colors[color];
   return (
     <Text
       {...rest}
-      style={[
-        { fontFamily: weights[weight], fontSize: size, lineHeight: Math.round(size * leading), color },
-        center ? { textAlign: 'center' } : null,
-        style,
-      ]}
+      className={`${weights[weight]} text-[${size}px] leading-[${Math.round(size * leading)}px] ${colorClass ?? ''} ${center ? 'text-center' : ''} ${className}`}
+      style={colorClass ? undefined : { color }}
     />
   );
 }
@@ -42,7 +55,7 @@ export function PillButton({
   variant = 'primary',
   height = 58,
   size = 18,
-  style,
+  className = '',
   disabled,
 }: {
   label: string;
@@ -51,7 +64,7 @@ export function PillButton({
   variant?: 'primary' | 'secondary';
   height?: number;
   size?: number;
-  style?: StyleProp<ViewStyle>;
+  className?: string;
   disabled?: boolean;
 }) {
   const primary = variant === 'primary';
@@ -61,20 +74,7 @@ export function PillButton({
       accessibilityLabel={label}
       onPress={onPress}
       disabled={disabled}
-      style={({ pressed }) => [
-        {
-          height,
-          borderRadius: 100,
-          paddingHorizontal: 18,
-          flexDirection: 'row',
-          alignItems: 'center',
-          justifyContent: 'center',
-          gap: icon && height < 50 ? 8 : 10,
-          backgroundColor: primary ? plank.accent : plank.card,
-          opacity: disabled ? 0.5 : pressed ? 0.85 : 1,
-        },
-        style,
-      ]}
+      className={`h-[${height}px] flex-row items-center justify-center rounded-full px-[18px] ${icon && height < 50 ? 'gap-2' : 'gap-2.5'} ${primary ? 'bg-plank-accent' : 'bg-plank-card'} active:opacity-[0.85] disabled:opacity-50 ${className}`}
     >
       {icon ? <Glyph name={icon} /> : null}
       <T size={size} weight="extra" color={primary ? '#FFFFFF' : plank.accent} leading={1.2}>
@@ -87,8 +87,8 @@ export function PillButton({
 export function ProgressBar({ value, height }: { value: number; height: number }) {
   const v = Math.max(0, Math.min(1, value));
   return (
-    <View style={{ height, borderRadius: 100, backgroundColor: plank.line, overflow: 'hidden' }}>
-      <View style={{ height, width: `${v * 100}%`, borderRadius: 100, backgroundColor: plank.accent }} />
+    <View className={`h-[${height}px] overflow-hidden rounded-full bg-plank-line`}>
+      <View className="h-full rounded-full bg-plank-accent" style={{ width: `${v * 100}%` }} />
     </View>
   );
 }
@@ -113,15 +113,8 @@ export function RoundButton({
       accessibilityLabel={label}
       onPress={onPress}
       hitSlop={6}
-      style={({ pressed }) => ({
-        width: size,
-        height: size,
-        borderRadius: size / 2,
-        backgroundColor: bg,
-        alignItems: 'center',
-        justifyContent: 'center',
-        opacity: pressed ? 0.8 : 1,
-      })}
+      className="items-center justify-center active:opacity-80"
+      style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: bg }}
     >
       {children}
     </Pressable>
@@ -146,10 +139,10 @@ export function SettingLink({
       accessibilityLabel={title}
       accessibilityHint={hint}
       onPress={onPress}
-      style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 11, paddingVertical: 11, opacity: pressed ? 0.7 : 1 })}
+      className="flex-row items-center gap-[11px] py-[11px] active:opacity-70"
     >
       <Glyph name={icon} />
-      <View style={{ flex: 1, gap: 2 }}>
+      <View className="flex-1 gap-0.5">
         <T size={15} weight="extra" color={plank.title}>
           {title}
         </T>

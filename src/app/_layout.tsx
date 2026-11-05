@@ -1,3 +1,4 @@
+import '../../global.css';
 import { Fredoka_600SemiBold, Fredoka_700Bold, useFonts } from '@expo-google-fonts/fredoka';
 import { Nunito_500Medium, Nunito_600SemiBold, Nunito_700Bold, Nunito_800ExtraBold, Nunito_900Black } from '@expo-google-fonts/nunito';
 import { Stack } from 'expo-router';
@@ -36,7 +37,7 @@ function Navigator() {
 
 function Loading() {
   return (
-    <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.cream }}>
+    <View className="flex-1 items-center justify-center bg-cream">
       <ActivityIndicator color={colors.clay} />
     </View>
   );

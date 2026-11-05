@@ -8,7 +8,7 @@ import { Avatar } from '@/components/ui';
 import { avatars, AvatarKey } from '@/data/images';
 import { stories } from '@/data/stories';
 import { Child, isUnlocked, progressFor, useApp } from '@/state/AppState';
-import { fonts, plank } from '@/theme';
+import { plank } from '@/theme';
 
 export default function Kindaccount() {
   const { id } = useLocalSearchParams<{ id?: string }>();
@@ -16,11 +16,11 @@ export default function Kindaccount() {
   const child = id ? getChild(id) : undefined;
 
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: plank.paper }}>
+    <SafeAreaView className="flex-1 bg-plank-paper">
       {!parentUnlocked ? (
         <ParentGate onBack={() => router.back()} />
       ) : (
-        <ScrollView contentContainerStyle={{ paddingHorizontal: 24, paddingTop: 12, paddingBottom: 28, gap: 16 }} keyboardShouldPersistTaps="handled">
+        <ScrollView contentContainerClassName="gap-4 px-6 pt-3 pb-7" keyboardShouldPersistTaps="handled">
           <ParentHeader title="Kindaccount" subtitle={child ? `${child.name} · profiel en stapmeter` : 'Een kind toevoegen'} />
           {child && <ChildSettings key={child.id} child={child} />}
           <AddChild />
@@ -66,7 +66,7 @@ function ChildSettings({ child }: { child: Child }) {
         {stories.map((s) => {
           const p = progressFor(child, s.id);
           return (
-            <View key={s.id} style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 10 }}>
+            <View key={s.id} className="flex-row justify-between gap-2.5">
               <T size={14} weight="bold">
                 {s.title}
               </T>
@@ -92,7 +92,7 @@ function ChildSettings({ child }: { child: Child }) {
             router.back();
           })
         }
-        style={{ paddingVertical: 6 }}
+        className="py-1.5"
       >
         <T size={15} weight="extra" color="#B3261E">
           Gegevens van {child.name} verwijderen
@@ -142,7 +142,7 @@ function AddChild() {
 
 function Card({ title, children }: { title: string; children: React.ReactNode }) {
   return (
-    <View style={{ gap: 12, padding: 16, borderRadius: 24, borderWidth: 1, borderColor: plank.line, backgroundColor: plank.cardSoft }}>
+    <View className="gap-3 rounded-3xl border border-plank-line bg-plank-cardSoft p-4">
       <T size={16} weight="extra" color={plank.title}>
         {title}
       </T>
@@ -153,7 +153,7 @@ function Card({ title, children }: { title: string; children: React.ReactNode })
 
 function Field(props: { label: string; value: string; onChangeText: (v: string) => void; onBlur?: () => void; placeholder?: string }) {
   return (
-    <View style={{ gap: 6 }}>
+    <View className="gap-1.5">
       <T size={13} weight="bold">
         {props.label}
       </T>
@@ -165,17 +165,7 @@ function Field(props: { label: string; value: string; onChangeText: (v: string) 
         placeholder={props.placeholder}
         placeholderTextColor="#9C8B7B"
         autoCapitalize="words"
-        style={{
-          height: 50,
-          borderRadius: 16,
-          borderWidth: 1,
-          borderColor: plank.line,
-          backgroundColor: plank.card,
-          paddingHorizontal: 14,
-          fontFamily: fonts.bodyBold,
-          fontSize: 17,
-          color: plank.text,
-        }}
+        className="h-[50px] rounded-2xl border border-plank-line bg-plank-card px-3.5 font-nunito-bold text-[17px] text-plank-text"
       />
     </View>
   );
@@ -183,7 +173,7 @@ function Field(props: { label: string; value: string; onChangeText: (v: string) 
 
 function AvatarChoice({ value, onChange }: { value: AvatarKey; onChange: (v: AvatarKey) => void }) {
   return (
-    <View style={{ flexDirection: 'row', gap: 16 }}>
+    <View className="flex-row gap-4">
       {(Object.keys(avatars) as AvatarKey[]).map((k) => (
         <Pressable
           key={k}
@@ -191,7 +181,7 @@ function AvatarChoice({ value, onChange }: { value: AvatarKey; onChange: (v: Ava
           accessibilityState={{ selected: value === k }}
           accessibilityLabel={avatars[k].label}
           onPress={() => onChange(k)}
-          style={{ alignItems: 'center', gap: 4 }}
+          className="items-center gap-1"
         >
           <Avatar avatar={k} size={60} border={value === k ? plank.accent : plank.line} />
           <T size={12} weight={value === k ? 'extra' : 'medium'}>
@@ -205,8 +195,8 @@ function AvatarChoice({ value, onChange }: { value: AvatarKey; onChange: (v: Ava
 
 function Toggle({ label, hint, value, onChange }: { label: string; hint: string; value: boolean; onChange: (v: boolean) => void }) {
   return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-      <View style={{ flex: 1 }}>
+    <View className="flex-row items-center gap-2.5">
+      <View className="flex-1">
         <T size={15} weight="bold">
           {label}
         </T>

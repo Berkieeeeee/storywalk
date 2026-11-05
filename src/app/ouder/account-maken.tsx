@@ -5,7 +5,7 @@ import { PIN_LENGTH, PinDots, PinPad } from '@/components/PinPad';
 import { Avatar, Button, CircleButton, Screen, Txt } from '@/components/ui';
 import { avatars, AvatarKey } from '@/data/images';
 import { useApp } from '@/state/AppState';
-import { colors, fonts } from '@/theme';
+import { colors } from '@/theme';
 
 type Step = 'ouder' | 'pin' | 'pin2' | 'kind';
 
@@ -56,8 +56,8 @@ export default function AccountMaken() {
 
   return (
     <Screen>
-      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1, gap: 22 }}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
+      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} className="flex-1 gap-[22px]">
+        <View className="flex-row items-center gap-3.5">
           <CircleButton icon="back" label="Terug" onPress={back} />
           <Txt variant="small">Stap {['ouder', 'pin', 'pin2', 'kind'].indexOf(step) + 1} van 4</Txt>
         </View>
@@ -67,7 +67,7 @@ export default function AccountMaken() {
             <Txt variant="title">Welkom! Hoe heet je?</Txt>
             <Txt color={colors.muted}>Je maakt het account als ouder of verzorger. Je kind gebruikt daarna een eigen profiel.</Txt>
             <Field label="Jouw naam" value={parentName} onChangeText={setParentName} placeholder="Bijvoorbeeld Sanne" />
-            <View style={{ marginTop: 'auto' }}>
+            <View className="mt-auto">
               <Button label="Verder" onPress={() => setStep('pin')} disabled={parentName.trim().length < 2} />
             </View>
           </>
@@ -81,10 +81,10 @@ export default function AccountMaken() {
                 ? 'De pincodes zijn niet hetzelfde. Probeer het opnieuw.'
                 : 'Met deze vier cijfers kom je in de ouderomgeving. Kies iets wat je kind niet weet.'}
             </Txt>
-            <View style={{ marginTop: 8 }}>
+            <View className="mt-2">
               <PinDots length={step === 'pin' ? pin.length : pin2.length} error={mismatch} />
             </View>
-            <View style={{ marginTop: 'auto' }}>
+            <View className="mt-auto">
               <PinPad value={step === 'pin' ? pin : pin2} onChange={step === 'pin' ? onPin : onPin2} />
             </View>
           </>
@@ -95,7 +95,7 @@ export default function AccountMaken() {
             <Txt variant="title">Wie gaat er lopen?</Txt>
             <Field label="Naam van je kind" value={childName} onChangeText={setChildName} placeholder="Bijvoorbeeld Mila" />
             <Txt variant="label">Kies een figuurtje</Txt>
-            <View style={{ flexDirection: 'row', gap: 16 }}>
+            <View className="flex-row gap-4">
               {(Object.keys(avatars) as AvatarKey[]).map((k) => (
                 <Pressable
                   key={k}
@@ -103,7 +103,7 @@ export default function AccountMaken() {
                   accessibilityState={{ selected: avatar === k }}
                   accessibilityLabel={avatars[k].label}
                   onPress={() => setAvatar(k)}
-                  style={{ alignItems: 'center', gap: 6 }}
+                  className="items-center gap-1.5"
                 >
                   <Avatar avatar={k} size={96} border={avatar === k ? colors.orange : colors.line} />
                   <Txt variant="small">{avatars[k].label}</Txt>
@@ -113,7 +113,7 @@ export default function AccountMaken() {
             <Txt variant="small">
               StoryWalk bewaart alleen de naam, het aantal stapjes en hoe ver het verhaal is. Die gegevens blijven op dit toestel.
             </Txt>
-            <View style={{ marginTop: 'auto' }}>
+            <View className="mt-auto">
               <Button label="Account maken" onPress={finish} disabled={childName.trim().length < 1} />
             </View>
           </>
@@ -125,7 +125,7 @@ export default function AccountMaken() {
 
 function Field(props: { label: string; value: string; onChangeText: (v: string) => void; placeholder: string }) {
   return (
-    <View style={{ gap: 8 }}>
+    <View className="gap-2">
       <Txt variant="label">{props.label}</Txt>
       <TextInput
         accessibilityLabel={props.label}
@@ -134,17 +134,7 @@ function Field(props: { label: string; value: string; onChangeText: (v: string) 
         placeholder={props.placeholder}
         placeholderTextColor="#9C8B7B"
         autoCapitalize="words"
-        style={{
-          height: 56,
-          borderRadius: 18,
-          borderWidth: 2,
-          borderColor: colors.line,
-          backgroundColor: colors.card,
-          paddingHorizontal: 16,
-          fontFamily: fonts.bodyBold,
-          fontSize: 18,
-          color: colors.ink,
-        }}
+        className="h-14 rounded-[18px] border-2 border-line bg-card px-4 font-nunito-bold text-lg text-ink"
       />
     </View>
   );

@@ -1,8 +1,8 @@
-import { Image } from 'expo-image';
 import { Redirect, router, useIsFocused, useLocalSearchParams } from 'expo-router';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { Image } from '@/components/NativeWindImage';
 import { Icon } from '@/components/Icon';
 import { CircleButton, ProgressRing, Txt } from '@/components/ui';
 import { images } from '@/data/images';
@@ -10,7 +10,7 @@ import { chapterSeconds, stories } from '@/data/stories';
 import { useReader } from '@/hooks/useReader';
 import { useStepCounter } from '@/hooks/useStepCounter';
 import { progressFor, useApp } from '@/state/AppState';
-import { colors, fonts } from '@/theme';
+import { colors } from '@/theme';
 
 type Phase = 'walking' | 'reading' | 'paused';
 
@@ -70,7 +70,7 @@ export default function Loopmodus() {
   }, [p.chapter]);
 
   if (!child) return <Redirect href="/kind" />;
-  if (p.done) return <View style={{ flex: 1, backgroundColor: colors.night }} />;
+  if (p.done) return <View className="flex-1 bg-night" />;
 
   const togglePause = () => {
     if (phase === 'paused') setPhase('walking');
@@ -85,9 +85,9 @@ export default function Loopmodus() {
   const progress = reading ? 1 : chapter.steps === 0 ? 1 : p.bank / chapter.steps;
 
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: colors.night }}>
-      <View style={{ flex: 1, alignItems: 'center', paddingHorizontal: 24, paddingTop: 8, paddingBottom: 24, gap: 20 }}>
-        <View style={{ alignSelf: 'stretch', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+    <SafeAreaView className="flex-1 bg-night">
+      <View className="flex-1 items-center gap-5 px-6 pt-2 pb-6">
+        <View className="self-stretch flex-row items-center justify-between">
           <CircleButton
             icon="back"
             label="Stoppen met lopen"
@@ -99,25 +99,25 @@ export default function Loopmodus() {
               router.back();
             }}
           />
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 10, paddingHorizontal: 18, borderRadius: 24, backgroundColor: colors.night2 }}>
+          <View className="flex-row items-center gap-2.5 rounded-3xl bg-night2 px-[18px] py-2.5">
             <Icon name={reading ? 'speaker' : 'feet'} size={20} color={colors.moon} />
             <Txt variant="label" color={colors.moon}>
               {reading ? 'Pip vertelt' : phase === 'paused' ? 'Pauze' : 'Lopen maar!'}
             </Txt>
           </View>
-          <View style={{ width: 56 }} />
+          <View className="w-14" />
         </View>
 
         <ProgressRing size={270} progress={progress} track={colors.night2} fill={colors.gold}>
-          <Image source={images[story.cover]} style={{ width: 186, height: 186, borderRadius: 93 }} contentFit="cover" />
-          <View style={{ position: 'absolute', bottom: -10, paddingHorizontal: 18, paddingVertical: 4, borderRadius: 22, backgroundColor: colors.gold }}>
+          <Image source={images[story.cover]} className="h-[186px] w-[186px] rounded-full" contentFit="cover" />
+          <View className="absolute -bottom-2.5 rounded-[22px] bg-gold px-[18px] py-1">
             <Txt variant="h2" color={colors.night}>
               {reading ? `${p.chapter + 1}/${story.chapters.length}` : remaining}
             </Txt>
           </View>
         </ProgressRing>
 
-        <View style={{ alignItems: 'center', gap: 4 }}>
+        <View className="items-center gap-1">
           <Txt variant="h2" color={colors.white} center>
             {reading ? chapter.title : phase === 'paused' ? 'Even rusten' : 'Blijf lopen!'}
           </Txt>
@@ -131,26 +131,26 @@ export default function Loopmodus() {
         </View>
 
         {reading ? (
-          <ScrollView style={{ alignSelf: 'stretch', maxHeight: 150, borderRadius: 20, backgroundColor: colors.night3 }} contentContainerStyle={{ padding: 16 }}>
-            <Txt color={colors.nightText} style={{ fontSize: 17, lineHeight: 25 }}>
+          <ScrollView className="max-h-[150px] self-stretch rounded-[20px] bg-night3" contentContainerClassName="p-4">
+            <Txt color={colors.nightText} className="text-[17px] leading-[25px]">
               {chapter.text}
             </Txt>
           </ScrollView>
         ) : (
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12, paddingHorizontal: 18, borderRadius: 20, backgroundColor: colors.night3 }}>
+          <View className="flex-row items-center gap-3 rounded-[20px] bg-night3 px-[18px] py-3">
             <Icon name="bag" size={26} color={colors.moon} />
-            <Txt color={colors.nightText} style={{ fontFamily: fonts.bodyBold, fontSize: 15 }}>
+            <Txt color={colors.nightText} className="font-nunito-bold text-[15px]">
               {stepStatus === 'active' ? 'De telefoon mag in je tasje' : stepStatus === 'denied' ? 'Geef toestemming voor de stappenteller' : 'Stappenteller niet beschikbaar'}
             </Txt>
           </View>
         )}
 
-        <View style={{ marginTop: 'auto', alignItems: 'center', gap: 14 }}>
+        <View className="mt-auto items-center gap-3.5">
           {stepStatus !== 'active' && phase === 'walking' && (
             <Pressable
               accessibilityRole="button"
               onPress={() => addSteps(child.id, 20)}
-              style={{ paddingHorizontal: 18, paddingVertical: 10, borderRadius: 20, borderWidth: 2, borderColor: colors.night2 }}
+              className="rounded-[20px] border-2 border-night2 px-[18px] py-2.5"
             >
               <Txt variant="label" color={colors.moon}>
                 + 20 stapjes (test)

@@ -10,7 +10,7 @@ export default function Ouders() {
   const { parentUnlocked, setParentUnlocked } = useApp();
 
   return (
-    <SafeAreaView edges={['top']} style={{ flex: 1, backgroundColor: plank.paper }}>
+    <SafeAreaView edges={['top']} className="flex-1 bg-plank-paper">
       {parentUnlocked ? <ParentDashboard initialChildId={id} onLock={() => setParentUnlocked(false)} /> : <ParentGate />}
     </SafeAreaView>
   );

@@ -19,16 +19,8 @@ export function TabBar({ state, emitter, navigateToTab, insets }: BottomTabBarPr
   return (
     <View
       role="tablist"
-      style={{
-        flexDirection: 'row',
-        gap: 8,
-        paddingTop: 10,
-        paddingBottom: Math.max(insets.bottom, 12),
-        paddingHorizontal: 24,
-        backgroundColor: plank.cardSoft,
-        borderTopWidth: 1,
-        borderTopColor: plank.line,
-      }}
+      className="flex-row gap-2 border-t border-plank-line bg-plank-cardSoft px-6 pt-2.5"
+      style={{ paddingBottom: Math.max(insets.bottom, 12) }}
     >
       {state.routes.map((route, i) => {
         const tab = TABS[route.name];
@@ -49,18 +41,9 @@ export function TabBar({ state, emitter, navigateToTab, insets }: BottomTabBarPr
             accessibilityState={{ selected: focused }}
             accessibilityLabel={tab.label}
             onPress={onPress}
-            style={{ flex: 1, alignItems: 'center', gap: 3 }}
+            className="flex-1 items-center gap-[3px]"
           >
-            <View
-              style={{
-                width: 58,
-                height: 30,
-                borderRadius: 100,
-                alignItems: 'center',
-                justifyContent: 'center',
-                backgroundColor: focused ? plank.peach : plank.cardSoft,
-              }}
-            >
+            <View className={`h-[30px] w-[58px] items-center justify-center rounded-full ${focused ? 'bg-plank-peach' : 'bg-plank-cardSoft'}`}>
               <Glyph name={tab.icon} />
             </View>
             <T size={12} weight={focused ? 'extra' : 'semi'} color={focused ? plank.accent : plank.text} leading={1.35}>

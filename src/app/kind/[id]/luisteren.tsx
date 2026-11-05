@@ -1,10 +1,10 @@
-import { Image } from 'expo-image';
 import { Redirect, router, useIsFocused, useLocalSearchParams } from 'expo-router';
 import React, { useEffect, useRef, useState } from 'react';
 import { Modal, Pressable, ScrollView, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Glyph } from '@/components/Glyph';
 import { Icon } from '@/components/Icon';
+import { Image } from '@/components/NativeWindImage';
 import { PillButton, ProgressBar, RoundButton, T } from '@/components/plank';
 import { images } from '@/data/images';
 import { chapterSeconds, clock, stories, storySeconds, timelineFor } from '@/data/stories';
@@ -151,9 +151,9 @@ export default function Luisterboek() {
   };
 
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: plank.paper }}>
-      <ScrollView contentContainerStyle={{ flexGrow: 1, alignItems: 'center', gap: 20, paddingHorizontal: 24, paddingTop: 10, paddingBottom: 16 }}>
-        <View style={{ alignSelf: 'stretch', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+    <SafeAreaView className="flex-1 bg-plank-paper">
+      <ScrollView contentContainerClassName="flex-grow items-center gap-5 px-6 pt-2.5 pb-4">
+        <View className="self-stretch flex-row items-center justify-between">
           <RoundButton
             label="Speler sluiten"
             onPress={() => {
@@ -172,9 +172,9 @@ export default function Luisterboek() {
           </RoundButton>
         </View>
 
-        <Image source={images[story.cover]} style={{ width: 282, height: 282, borderRadius: 14 }} contentFit="cover" accessibilityLabel={story.title} />
+        <Image source={images[story.cover]} className="h-[282px] w-[282px] rounded-[14px]" contentFit="cover" accessibilityLabel={story.title} />
 
-        <View style={{ alignSelf: 'stretch', gap: 6 }}>
+        <View className="self-stretch gap-1.5">
           <T size={27} weight="extra" color={plank.title} center>
             {story.title}
           </T>
@@ -183,9 +183,9 @@ export default function Luisterboek() {
           </T>
         </View>
 
-        <View style={{ alignSelf: 'stretch', gap: 8 }} accessible accessibilityLabel={`${clock(elapsed)} van ${clock(total)}`}>
+        <View className="self-stretch gap-2" accessible accessibilityLabel={`${clock(elapsed)} van ${clock(total)}`}>
           <ProgressBar value={elapsed / total} height={9} />
-          <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+          <View className="flex-row justify-between">
             <T size={14} weight="extra" color={plank.accent}>
               {clock(elapsed)}
             </T>
@@ -195,21 +195,13 @@ export default function Luisterboek() {
           </View>
         </View>
 
-        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 24 }}>
+        <View className="flex-row items-center justify-center gap-6">
           <SkipButton label={`${SKIP_SECONDS} seconden terug`} icon="rotate-ccw-30" onPress={() => skip(-SKIP_SECONDS)} />
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={!available ? 'Wat moet ik doen?' : playing ? 'Pauze' : 'Afspelen'}
             onPress={togglePlay}
-            style={({ pressed }) => ({
-              width: 86,
-              height: 86,
-              borderRadius: 43,
-              backgroundColor: plank.accent,
-              alignItems: 'center',
-              justifyContent: 'center',
-              opacity: pressed ? 0.85 : 1,
-            })}
+            className="h-[86px] w-[86px] items-center justify-center rounded-full bg-plank-accent active:opacity-[0.85]"
           >
             {playing && available ? <Glyph name="pause-36" /> : <Glyph name="play-24" size={36} />}
           </Pressable>
@@ -219,7 +211,7 @@ export default function Luisterboek() {
         <Pressable
           accessibilityRole="button"
           onPress={() => setShowChapters(true)}
-          style={{ height: 44, flexDirection: 'row', alignItems: 'center', gap: 8 }}
+          className="h-11 flex-row items-center gap-2"
         >
           <Glyph name="list-music-22" />
           <T size={16} weight="extra" color={plank.accent}>
@@ -229,7 +221,7 @@ export default function Luisterboek() {
         </Pressable>
 
         {!available && (
-          <View style={{ alignSelf: 'stretch', gap: 12, padding: 16, borderRadius: 24, backgroundColor: plank.peach }}>
+          <View className="self-stretch gap-3 rounded-3xl bg-plank-peach p-4">
             <T size={16} weight="extra" color={plank.title}>
               Loop nog {stepsNeeded} stapjes, dan vertelt Pip verder.
             </T>
@@ -240,7 +232,7 @@ export default function Luisterboek() {
                   ? 'Geef toestemming voor de stappenteller, dan tellen je stapjes mee.'
                   : 'De stappenteller werkt niet op dit toestel.'}
             </T>
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
+            <View className="flex-row flex-wrap gap-2.5">
               <PillButton label="Ga lopen" icon="play-18" height={42} size={16} onPress={goWalk} />
               {stepStatus !== 'active' && (
                 <PillButton label="+ 20 stapjes (test)" variant="secondary" height={42} size={15} onPress={() => addSteps(child.id, 20)} />
@@ -249,9 +241,9 @@ export default function Luisterboek() {
           </View>
         )}
 
-        <View style={{ alignSelf: 'stretch', flexDirection: 'row', alignItems: 'center', gap: 12, padding: 17, borderRadius: 24, backgroundColor: plank.card, marginTop: 'auto' }}>
+        <View className="mt-auto self-stretch flex-row items-center gap-3 rounded-3xl bg-plank-card p-[17px]">
           <Glyph name="footprints-28" />
-          <View style={{ flex: 1, gap: 2 }}>
+          <View className="flex-1 gap-0.5">
             <T size={20} weight="extra" color={plank.title}>
               {today} stappen
             </T>
@@ -264,9 +256,9 @@ export default function Luisterboek() {
       </ScrollView>
 
       <Modal visible={showChapters} transparent animationType="slide" onRequestClose={() => setShowChapters(false)}>
-        <Pressable accessibilityLabel="Sluiten" onPress={() => setShowChapters(false)} style={{ flex: 1, backgroundColor: 'rgba(28,27,23,0.35)' }} />
-        <View style={{ backgroundColor: plank.paper, borderTopLeftRadius: 28, borderTopRightRadius: 28, padding: 24, paddingBottom: 36, gap: 6 }}>
-          <T size={21} weight="extra" color={plank.title} style={{ marginBottom: 6 }}>
+        <Pressable accessibilityLabel="Sluiten" onPress={() => setShowChapters(false)} className="flex-1 bg-[#1C1B17]/[0.35]" />
+        <View className="gap-1.5 rounded-t-[28px] bg-plank-paper px-6 pt-6 pb-9">
+          <T size={21} weight="extra" color={plank.title} className="mb-1.5">
             Hoofdstukken
           </T>
           {story.chapters.map((c, i) => {
@@ -286,20 +278,12 @@ export default function Luisterboek() {
                   jump(firstLine(i));
                   setPlaying(true);
                 }}
-                style={{
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  gap: 12,
-                  paddingVertical: 12,
-                  paddingHorizontal: 14,
-                  borderRadius: 18,
-                  backgroundColor: current ? plank.peach : plank.cardSoft,
-                }}
+                className={`flex-row items-center gap-3 rounded-[18px] px-3.5 py-3 ${current ? 'bg-plank-peach' : 'bg-plank-cardSoft'}`}
               >
-                <T size={15} weight="extra" color={plank.accent} style={{ width: 18 }}>
+                <T size={15} weight="extra" color={plank.accent} className="w-[18px]">
                   {i + 1}
                 </T>
-                <View style={{ flex: 1 }}>
+                <View className="flex-1">
                   <T size={15} weight={current ? 'extra' : 'semi'} color={open ? plank.text : plank.textSoft}>
                     {c.title}
                   </T>
@@ -325,7 +309,7 @@ export default function Luisterboek() {
 
 function SkipButton({ label, icon, onPress }: { label: string; icon: 'rotate-ccw-30' | 'rotate-cw-30'; onPress: () => void }) {
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} style={{ width: 66, alignItems: 'center', gap: 4 }}>
+    <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} className="w-[66px] items-center gap-1">
       <Glyph name={icon} />
       <T size={13} weight="extra" color={plank.accent} leading={1.2}>
         {SKIP_SECONDS} sec

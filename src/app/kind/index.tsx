@@ -12,10 +12,10 @@ export default function KindKiezen() {
   const { read } = useReader();
 
   return (
-    <Screen style={{ gap: 26 }}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14, marginTop: 20 }}>
+    <Screen className="gap-[26px]">
+      <View className="mt-5 flex-row items-center gap-3.5">
         <CircleButton icon="speaker" label="Lees de vraag voor" size={64} bg={colors.clay} color={colors.white} onPress={() => read('Wie gaat er lopen?')} />
-        <Txt variant="title" style={{ flex: 1 }}>
+        <Txt variant="title" className="flex-1">
           Wie gaat er lopen?
         </Txt>
       </View>
@@ -30,20 +30,10 @@ export default function KindKiezen() {
             accessibilityRole="button"
             accessibilityLabel={c.name}
             onPress={() => router.push(vandaag(c.id))}
-            style={({ pressed }) => ({
-              flexDirection: 'row',
-              alignItems: 'center',
-              gap: 18,
-              padding: 18,
-              borderRadius: 32,
-              backgroundColor: colors.card,
-              borderWidth: 3,
-              borderColor: i === 0 ? colors.orange : colors.line,
-              opacity: pressed ? 0.85 : 1,
-            })}
+            className={`flex-row items-center gap-[18px] rounded-[32px] border-[3px] bg-card p-[18px] ${i === 0 ? 'border-orange' : 'border-line'} active:opacity-[0.85]`}
           >
             <Avatar avatar={c.avatar} size={110} />
-            <Txt variant="title" style={{ fontSize: 34, lineHeight: 40 }}>
+            <Txt variant="title" className="text-[34px] leading-10">
               {c.name}
             </Txt>
           </Pressable>
@@ -53,10 +43,10 @@ export default function KindKiezen() {
       <Pressable
         accessibilityRole="button"
         onPress={() => router.push('/ouder')}
-        style={{ alignSelf: 'center', flexDirection: 'row', alignItems: 'center', gap: 8, height: 48, paddingHorizontal: 18 }}
+        className="h-12 flex-row items-center gap-2 self-center px-[18px]"
       >
         <Icon name="lock" size={18} color={colors.muted} />
-        <Txt variant="small" style={{ fontFamily: 'Nunito_700Bold', fontSize: 15 }}>
+        <Txt variant="small" className="font-nunito-bold text-[15px]">
           Voor ouders
         </Txt>
       </Pressable>

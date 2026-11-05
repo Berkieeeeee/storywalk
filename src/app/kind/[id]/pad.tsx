@@ -1,9 +1,10 @@
-import { Image } from 'expo-image';
 import { Redirect, router, useLocalSearchParams } from 'expo-router';
 import React, { useState } from 'react';
-import { LayoutChangeEvent, Pressable, StyleSheet, View } from 'react-native';
-import Svg, { Path } from 'react-native-svg';
+import { LayoutChangeEvent, Pressable, View } from 'react-native';
+import { Path } from 'react-native-svg';
 import { Icon } from '@/components/Icon';
+import { Image } from '@/components/NativeWindImage';
+import { Svg } from '@/components/NativeWindSvg';
 import { Avatar, Button, CircleButton, Footprints, Screen, Txt } from '@/components/ui';
 import { images } from '@/data/images';
 import { stories } from '@/data/stories';
@@ -43,7 +44,7 @@ export default function Avonturenpad() {
 
   return (
     <Screen>
-      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+      <View className="flex-row items-center justify-between">
         <Pressable accessibilityRole="button" accessibilityLabel="Terug naar Vandaag" onPress={() => router.back()}>
           <Avatar avatar={child.avatar} size={56} border={colors.card} />
         </Pressable>
@@ -59,10 +60,10 @@ export default function Avonturenpad() {
         />
       </View>
 
-      <View style={{ flex: 1 }} onLayout={onLayout}>
+      <View className="flex-1" onLayout={onLayout}>
         {box.w > 0 && (
           <>
-            <Svg width={box.w} height={box.h} viewBox="0 0 350 570" preserveAspectRatio="none" style={StyleSheet.absoluteFill}>
+            <Svg width={box.w} height={box.h} viewBox="0 0 350 570" preserveAspectRatio="none" className="absolute inset-0">
               <Path d={PATH} stroke={colors.dash} strokeWidth={10} strokeLinecap="round" strokeDasharray="2 18" fill="none" />
             </Svg>
             {stories.map((story, i) => {
@@ -84,36 +85,31 @@ export default function Avonturenpad() {
                 >
                   <Image
                     source={images[story.cover]}
-                    style={{
-                      width: size,
-                      height: size,
-                      borderRadius: size / 2,
-                      borderWidth: active ? 6 : 5,
-                      borderColor: active ? colors.orange : colors.card,
-                    }}
+                    className="rounded-full"
+                    style={{ width: size, height: size, borderRadius: size / 2, borderWidth: active ? 6 : 5, borderColor: active ? colors.orange : colors.card }}
                     contentFit="cover"
                   />
-                  {!unlocked && <View style={[StyleSheet.absoluteFill, { borderRadius: size / 2, backgroundColor: 'rgba(251,244,232,0.55)' }]} />}
+                  {!unlocked && <View className="absolute inset-0 rounded-full bg-[#FBF4E8]/[0.55]" />}
                   {active && unlocked && (
-                    <View style={{ position: 'absolute', left: -12, bottom: -4 }}>
+                    <View className="absolute -left-3 -bottom-1">
                       <Avatar avatar={child.avatar} size={52} border={colors.cream} />
                     </View>
                   )}
-                  <View style={[styles.badge, { backgroundColor: p.done ? colors.green : colors.card }]}>
+                  <View className={`absolute -right-0.5 -bottom-0.5 h-[42px] min-w-[42px] items-center justify-center rounded-full border-[3px] border-cream px-1.5 ${p.done ? 'bg-green' : 'bg-card'}`}>
                     {p.done ? (
                       <Icon name="check" size={20} color={colors.white} />
                     ) : !unlocked ? (
                       <Icon name="lock" size={20} />
                     ) : (
-                      <Txt variant="label" style={{ fontSize: 14 }}>
+                      <Txt variant="label" className="text-sm">
                         {p.chapter + 1}/{story.chapters.length}
                       </Txt>
                     )}
                   </View>
                   {!unlocked && (
-                    <View style={styles.lockLabel}>
+                    <View className="absolute -top-3.5 self-center flex-row items-center gap-1 rounded-[14px] bg-greenSoft px-2.5 py-1">
                       <Icon name="foot" size={16} color={colors.greenDark} />
-                      <Txt variant="label" style={{ fontSize: 13, color: colors.greenDark }}>
+                      <Txt variant="label" color={colors.greenDark} className="text-[13px]">
                         nog {story.unlockAt - child.totalSteps}
                       </Txt>
                     </View>
@@ -138,31 +134,3 @@ export default function Avonturenpad() {
     </Screen>
   );
 }
-
-const styles = StyleSheet.create({
-  badge: {
-    position: 'absolute',
-    right: -2,
-    bottom: -2,
-    minWidth: 42,
-    height: 42,
-    paddingHorizontal: 6,
-    borderRadius: 21,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 3,
-    borderColor: colors.cream,
-  },
-  lockLabel: {
-    position: 'absolute',
-    top: -14,
-    alignSelf: 'center',
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 14,
-    backgroundColor: colors.greenSoft,
-  },
-});

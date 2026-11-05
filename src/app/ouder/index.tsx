@@ -12,7 +12,7 @@ export default function Ouderomgeving() {
   useEffect(() => () => setParentUnlocked(false), [setParentUnlocked]);
 
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: plank.paper }}>
+    <SafeAreaView className="flex-1 bg-plank-paper">
       {parentUnlocked ? (
         <ParentDashboard
           onLock={() => {

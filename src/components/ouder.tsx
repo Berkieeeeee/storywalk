@@ -26,11 +26,11 @@ export function confirm(title: string, message: string, onYes: () => void) {
 /** Kop voor de ouderschermen onder het overzicht, met een terugknop. */
 export function ParentHeader({ title, subtitle }: { title: string; subtitle?: string }) {
   return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
+    <View className="flex-row items-center gap-3.5">
       <RoundButton label="Terug" size={44} bg={plank.card} onPress={() => router.back()}>
         <Icon name="back" size={22} color={plank.accent} />
       </RoundButton>
-      <View style={{ flex: 1, gap: 2 }}>
+      <View className="flex-1 gap-0.5">
         <T size={24} weight="extra" color={plank.title}>
           {title}
         </T>
@@ -71,10 +71,10 @@ export function ParentGate({ onBack }: { onBack?: () => void }) {
   };
 
   return (
-    <View style={{ flex: 1, paddingHorizontal: 28, paddingTop: 12, paddingBottom: 20, gap: 22 }}>
-      {onBack ? <CircleButton icon="back" label="Terug" onPress={onBack} /> : <View style={{ height: 8 }} />}
-      <View style={{ alignItems: 'center', gap: 10 }}>
-        <View style={{ width: 84, height: 84, borderRadius: 42, backgroundColor: plank.peach, alignItems: 'center', justifyContent: 'center' }}>
+    <View className="flex-1 gap-[22px] px-7 pt-3 pb-5">
+      {onBack ? <CircleButton icon="back" label="Terug" onPress={onBack} /> : <View className="h-2" />}
+      <View className="items-center gap-2.5">
+        <View className="h-[84px] w-[84px] items-center justify-center rounded-full bg-plank-peach">
           <Glyph name="lock-22" size={34} />
         </View>
         <T size={26} weight="extra" color={plank.title}>
@@ -85,7 +85,7 @@ export function ParentGate({ onBack }: { onBack?: () => void }) {
         </T>
       </View>
       <PinDots length={pin.length} error={error} />
-      <View style={{ marginTop: 'auto' }}>
+      <View className="mt-auto">
         <PinPad value={pin} onChange={onChange} />
       </View>
     </View>
@@ -100,9 +100,9 @@ export function ParentDashboard({ initialChildId, onLock }: { initialChildId?: s
   const child = state.children.find((c) => c.id === selectedId) ?? state.children[0];
 
   return (
-    <ScrollView contentContainerStyle={{ paddingHorizontal: 24, paddingTop: 12, paddingBottom: 24, gap: 16 }}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-        <View style={{ gap: 3, flex: 1 }}>
+    <ScrollView contentContainerClassName="gap-4 px-6 pt-3 pb-6">
+      <View className="flex-row items-center justify-between">
+        <View className="flex-1 gap-[3px]">
           <T size={26} weight="extra" color={plank.title}>
             Ouderomgeving
           </T>
@@ -120,24 +120,24 @@ export function ParentDashboard({ initialChildId, onLock }: { initialChildId?: s
             accessibilityLabel={`${child.name}, ander kind kiezen`}
             disabled={state.children.length < 2}
             onPress={() => setPicking((v) => !v)}
-            style={{ flexDirection: 'row', alignItems: 'center', gap: 11 }}
+            className="flex-row items-center gap-[11px]"
           >
             <Avatar avatar={child.avatar} size={37} />
-            <View style={{ flex: 1, gap: 1 }}>
+            <View className="flex-1 gap-px">
               <T size={17} weight="extra" color={plank.title}>
                 {child.name}
               </T>
               <T size={12}>Vandaag, {longDate()}</T>
             </View>
             {state.children.length > 1 && (
-              <View style={{ transform: [{ rotate: picking ? '180deg' : '0deg' }] }}>
+              <View className={picking ? 'rotate-180' : ''}>
                 <Glyph name="chevron-down-20" />
               </View>
             )}
           </Pressable>
 
           {picking && (
-            <View style={{ borderRadius: 24, borderWidth: 1, borderColor: plank.line, backgroundColor: plank.cardSoft, paddingHorizontal: 15 }}>
+            <View className="rounded-3xl border border-plank-line bg-plank-cardSoft px-[15px]">
               {state.children.map((c, i) => (
                 <Pressable
                   key={c.id}
@@ -147,14 +147,7 @@ export function ParentDashboard({ initialChildId, onLock }: { initialChildId?: s
                     setSelectedId(c.id);
                     setPicking(false);
                   }}
-                  style={{
-                    flexDirection: 'row',
-                    alignItems: 'center',
-                    gap: 11,
-                    paddingVertical: 10,
-                    borderTopWidth: i === 0 ? 0 : 1,
-                    borderTopColor: plank.line,
-                  }}
+                  className={`flex-row items-center gap-[11px] py-2 ${i === 0 ? '' : 'border-t border-plank-line'}`}
                 >
                   <Avatar avatar={c.avatar} size={30} />
                   <T size={15} weight={c.id === child.id ? 'extra' : 'semi'} color={c.id === child.id ? plank.title : plank.text}>
@@ -169,25 +162,25 @@ export function ParentDashboard({ initialChildId, onLock }: { initialChildId?: s
           <WeekChart child={child} />
           <GoalCard child={child} onChange={(dailyGoal) => updateSettings(child.id, { dailyGoal })} />
 
-          <View style={{ borderRadius: 24, borderWidth: 1, borderColor: plank.line, backgroundColor: plank.cardSoft, paddingHorizontal: 15 }}>
+          <View className="rounded-3xl border border-plank-line bg-plank-cardSoft px-[15px]">
             <SettingLink
               icon="user-round-21"
               title="Kindaccount beheren"
               hint={`${child.name} · profiel en stapmeter`}
               onPress={() => router.push({ pathname: '/ouder/kind', params: { id: child.id } })}
             />
-            <View style={{ height: 1, backgroundColor: plank.line }} />
+            <View className="h-px bg-plank-line" />
             <SettingLink icon="shield-check-21" title="Ouderlijk toezicht" hint="Oudercode, luistertijd en privacy" onPress={() => router.push('/ouder/toezicht')} />
           </View>
         </>
       ) : (
-        <View style={{ borderRadius: 24, backgroundColor: plank.card, padding: 16, gap: 8 }}>
+        <View className="gap-2 rounded-3xl bg-plank-card p-4">
           <T size={16} weight="extra" color={plank.title}>
             Er is nog geen kind
           </T>
           <T size={13}>Voeg een kind toe om stapjes en verhalen bij te houden.</T>
           <SettingLink icon="user-round-21" title="Kind toevoegen" hint="Naam en figuurtje" onPress={() => router.push('/ouder/kind')} />
-          <View style={{ height: 1, backgroundColor: plank.line }} />
+          <View className="h-px bg-plank-line" />
           <SettingLink icon="shield-check-21" title="Ouderlijk toezicht" hint="Oudercode, luistertijd en privacy" onPress={() => router.push('/ouder/toezicht')} />
         </View>
       )}
@@ -205,7 +198,7 @@ function TodayCards({ child }: { child: Child }) {
   const position = p.done ? total : chapterStart(story, p.chapter);
 
   return (
-    <View style={{ flexDirection: 'row', gap: 12 }}>
+    <View className="flex-row gap-3">
       <Metric icon="footprints-17" label="Stappen" value={`${today} / ${goal}`} hint={today >= goal ? 'Dagdoel behaald' : `Nog ${goal - today} te gaan`} />
       <Metric icon="headphones-17" label="Geluisterd" value={listenTime(listened)} hint={`${story.title} · ${clock(position)} van ${clock(total)}`} />
     </View>
@@ -214,8 +207,8 @@ function TodayCards({ child }: { child: Child }) {
 
 function Metric({ icon, label, value, hint }: { icon: 'footprints-17' | 'headphones-17'; label: string; value: string; hint: string }) {
   return (
-    <View style={{ flex: 1, gap: 5, padding: 14, borderRadius: 14, borderWidth: 1, borderColor: plank.line, backgroundColor: plank.cardSoft }}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+    <View className="flex-1 gap-[5px] rounded-[14px] border border-plank-line bg-plank-cardSoft p-3.5">
+      <View className="flex-row items-center gap-1.5">
         <Glyph name={icon} />
         <T size={13} weight="bold">
           {label}
@@ -240,20 +233,20 @@ function WeekChart({ child }: { child: Child }) {
   const max = Math.max(child.settings.dailyGoal, ...week.map((w) => w.steps));
 
   return (
-    <View style={{ gap: 10, padding: 15, borderRadius: 24, borderWidth: 1, borderColor: plank.line, backgroundColor: plank.cardSoft }}>
-      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline' }}>
+    <View className="gap-2.5 rounded-3xl border border-plank-line bg-plank-cardSoft p-[15px]">
+      <View className="flex-row items-baseline justify-between">
         <T size={15} weight="extra" color={plank.title}>
           Stapjes deze week
         </T>
         <T size={12}>Afgelopen 7 dagen</T>
       </View>
-      <View style={{ flexDirection: 'row', gap: 13, alignItems: 'flex-end' }} accessibilityLabel={week.map((w) => `${w.label} ${w.steps} stapjes`).join(', ')}>
+      <View className="flex-row items-end gap-[13px]" accessibilityLabel={week.map((w) => `${w.label} ${w.steps} stapjes`).join(', ')}>
         {week.map((w, i) => (
-          <View key={i} style={{ flex: 1, height: 93, alignItems: 'center', justifyContent: 'flex-end', gap: 4 }}>
+          <View key={i} className="flex-1 items-center justify-end gap-1 h-[93px]">
             <T size={10} weight={w.isToday ? 'extra' : 'semi'} leading={1.35}>
               {w.steps}
             </T>
-            <View style={{ width: 23, height: w.steps > 0 ? Math.max(4, (w.steps / max) * 50) : 2, borderRadius: 6, backgroundColor: plank.accent }} />
+            <View className="w-[23px] rounded-md bg-plank-accent" style={{ height: w.steps > 0 ? Math.max(4, (w.steps / max) * 50) : 2 }} />
             <T size={11} weight={w.isToday ? 'extra' : 'medium'} leading={1.35}>
               {w.label}
             </T>
@@ -267,9 +260,9 @@ function WeekChart({ child }: { child: Child }) {
 function GoalCard({ child, onChange }: { child: Child; onChange: (goal: number) => void }) {
   const goal = child.settings.dailyGoal;
   return (
-    <View style={{ gap: 9, padding: 16, borderRadius: 24, backgroundColor: plank.card }}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-        <View style={{ gap: 3 }}>
+    <View className="gap-[9px] rounded-3xl bg-plank-card p-4">
+      <View className="flex-row items-center justify-between">
+        <View className="gap-[3px]">
           <T size={16} weight="extra" color={plank.title}>
             Dagdoel stappen
           </T>
@@ -277,11 +270,11 @@ function GoalCard({ child, onChange }: { child: Child; onChange: (goal: number) 
             Jij bepaalt het tempo
           </T>
         </View>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+        <View className="flex-row items-center gap-2.5">
           <RoundButton label="Dagdoel verlagen" size={30} onPress={() => onChange(Math.max(100, goal - 50))}>
             <Glyph name="minus-17" />
           </RoundButton>
-          <T size={20} weight="black" color={plank.accent} style={{ minWidth: 48, textAlign: 'center' }}>
+          <T size={20} weight="black" color={plank.accent} className="min-w-12 text-center">
             {goal}
           </T>
           <RoundButton label="Dagdoel verhogen" size={30} onPress={() => onChange(Math.min(5000, goal + 50))}>
