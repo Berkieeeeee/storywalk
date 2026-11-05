@@ -11,7 +11,17 @@ import { Child, todayKey, useApp } from '@/state/AppState';
 import { plank } from '@/theme';
 
 export default function Toezicht() {
-  const { state, parentUnlocked, resetEverything } = useApp();
+  const { state, parentUnlocked, email, logout, deleteAccount } = useApp();
+
+  // Eerst terug naar het begin, anders tonen de schermen eronder even een leeg account.
+  const leave = (then: () => Promise<void>) => {
+    router.dismissAll();
+    router.replace('/welkom');
+    then();
+  };
+
+  const onDelete = () =>
+    confirm('Account verwijderen?', 'Je account en alle kinderen, stapjes, luistertijd en stickers worden van deze telefoon verwijderd.', () => leave(deleteAccount));
 
   if (!parentUnlocked) {
     return (
@@ -37,24 +47,20 @@ export default function Toezicht() {
 
         <Card title="Privacy">
           <T size={14}>
-            StoryWalk bewaart alleen de naam, het figuurtje, het aantal stapjes per dag, de luistertijd en hoe ver elk verhaal is. Alles blijft op dit toestel en
-            wordt nergens naartoe gestuurd. De oudercode staat in de beveiligde opslag van de telefoon.
+            StoryWalk bewaart alleen de naam, het figuurtje, het aantal stapjes per dag, de luistertijd en hoe ver elk verhaal is. Alles blijft op deze telefoon en
+            wordt nergens naartoe gestuurd. Je wachtwoord wordt niet zelf bewaard, alleen een controlewaarde waaruit het niet terug te halen is. De oudercode staat in de beveiligde
+            opslag van de telefoon.
           </T>
         </Card>
 
-        <Pressable
-          accessibilityRole="button"
-          onPress={() =>
-            confirm('Alles wissen?', 'Het account, de oudercode en alle kinderen worden van dit toestel verwijderd.', () => {
-              router.dismissAll();
-              router.replace('/welkom');
-              resetEverything();
-            })
-          }
-          className="py-1.5"
-        >
+        <Card title="Account">
+          <T size={14}>Ingelogd als {email}</T>
+          <PillButton label="Uitloggen" variant="secondary" height={46} size={16} onPress={() => leave(logout)} className="border border-plank-line" />
+        </Card>
+
+        <Pressable accessibilityRole="button" onPress={onDelete} className="py-1.5">
           <T size={15} weight="extra" color="#B3261E">
-            Account en alle gegevens wissen
+            Account en alle gegevens verwijderen
           </T>
         </Pressable>
       </ScrollView>

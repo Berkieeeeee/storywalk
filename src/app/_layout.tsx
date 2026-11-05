@@ -1,13 +1,16 @@
 import '../../global.css';
 import { Fredoka_600SemiBold, Fredoka_700Bold, useFonts } from '@expo-google-fonts/fredoka';
 import { Nunito_500Medium, Nunito_600SemiBold, Nunito_700Bold, Nunito_800ExtraBold, Nunito_900Black } from '@expo-google-fonts/nunito';
-import { Stack } from 'expo-router';
+import { router, Stack, useSegments } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import React from 'react';
-import { ActivityIndicator, View } from 'react-native';
+import React, { useEffect } from 'react';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { Loading } from '@/components/ui';
 import { AppStateProvider, useApp } from '@/state/AppState';
 import { colors } from '@/theme';
+
+// Schermen die je zonder account mag zien. De rest vraagt om een ingelogde ouder.
+const OPEN = ['welkom', 'inloggen', 'registreren'];
 
 export default function RootLayout() {
   const [fontsLoaded] = useFonts({
@@ -30,15 +33,17 @@ export default function RootLayout() {
 }
 
 function Navigator() {
-  const { ready } = useApp();
+  const { ready, loggedIn } = useApp();
+  const segments = useSegments();
+  const first: string | undefined = segments[0];
+
+  // Uitgelogd, of de sessie is verlopen: terug naar het begin.
+  useEffect(() => {
+    if (!ready || loggedIn || first === undefined || OPEN.includes(first)) return;
+    if (router.canDismiss()) router.dismissAll();
+    router.replace('/welkom');
+  }, [ready, loggedIn, first]);
+
   if (!ready) return <Loading />;
   return <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.cream } }} />;
-}
-
-function Loading() {
-  return (
-    <View className="flex-1 items-center justify-center bg-cream">
-      <ActivityIndicator color={colors.clay} />
-    </View>
-  );
 }

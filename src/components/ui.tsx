@@ -1,6 +1,6 @@
 import { Image } from 'expo-image';
 import React from 'react';
-import { Pressable, Text, TextProps, View } from 'react-native';
+import { ActivityIndicator, Pressable, Text, TextProps, View } from 'react-native';
 import { Edge, SafeAreaView } from 'react-native-safe-area-context';
 import { Circle } from 'react-native-svg';
 import { avatars, AvatarKey } from '@/data/images';
@@ -15,13 +15,21 @@ type TxtProps = Omit<TextProps, 'style'> & {
   className?: string;
 };
 
-const textClasses = {
-  title: 'font-title text-[32px] leading-9 text-ink',
-  h2: 'font-title text-[26px] leading-[30px] text-ink',
-  h3: 'font-title-semi text-xl leading-6 text-ink',
-  body: 'font-nunito-semi text-[17px] leading-6 text-ink',
-  small: 'font-nunito-semi text-sm leading-[19px] text-muted',
-  label: 'font-nunito-extra text-[15px] text-ink',
+const variants = {
+  title: { font: 'font-title', size: 'text-[32px]', leading: 'leading-9', color: 'text-ink' },
+  h2: { font: 'font-title', size: 'text-[26px]', leading: 'leading-[30px]', color: 'text-ink' },
+  h3: { font: 'font-title-semi', size: 'text-xl', leading: 'leading-6', color: 'text-ink' },
+  body: { font: 'font-nunito-semi', size: 'text-[17px]', leading: 'leading-6', color: 'text-ink' },
+  small: { font: 'font-nunito-semi', size: 'text-sm', leading: 'leading-[19px]', color: 'text-muted' },
+  label: { font: 'font-nunito-extra', size: 'text-[15px]', leading: '', color: 'text-ink' },
+};
+
+// Een eigen lettertype, grootte of regelhoogte in className vervangt die van de variant.
+// Twee klassen voor dezelfde eigenschap winnen namelijk op volgorde in de CSS, niet op volgorde in className.
+const own = {
+  font: /(^|\s)font-/,
+  size: /(^|\s)text-(\[\d+px\]|xs|sm|base|lg|\d?xl)(\s|$)/,
+  leading: /(^|\s)leading-/,
 };
 
 const textColors: Record<string, string> = {
@@ -51,10 +59,17 @@ const textColors: Record<string, string> = {
 
 export function Txt({ variant = 'body', color, center, className = '', ...rest }: TxtProps) {
   const colorClass = color ? textColors[color] : undefined;
+  const v = variants[variant];
+  const base = [
+    own.font.test(className) ? '' : v.font,
+    own.size.test(className) ? '' : v.size,
+    own.leading.test(className) ? '' : v.leading,
+    color ? (colorClass ?? '') : v.color,
+  ].join(' ');
   return (
     <Text
       {...rest}
-      className={`${textClasses[variant]} ${colorClass ?? ''} ${center ? 'text-center' : ''} ${className}`}
+      className={`${base} ${center ? 'text-center' : ''} ${className}`}
       style={color && !colorClass ? { color } : undefined}
     />
   );
@@ -76,6 +91,14 @@ export function Screen({
     <SafeAreaView edges={edges} className={`flex-1 ${dark ? 'bg-night' : 'bg-cream'}`}>
       <View className={`flex-1 gap-[18px] px-5 pt-3 pb-5 ${className}`}>{children}</View>
     </SafeAreaView>
+  );
+}
+
+export function Loading() {
+  return (
+    <View className="flex-1 items-center justify-center bg-cream">
+      <ActivityIndicator color={colors.clay} />
+    </View>
   );
 }
 
