@@ -44,7 +44,7 @@ export default function Avonturenpad() {
   return (
     <Screen>
       <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-        <Pressable accessibilityRole="button" accessibilityLabel="Ander kind kiezen" onPress={() => router.back()}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Terug naar Vandaag" onPress={() => router.back()}>
           <Avatar avatar={child.avatar} size={56} border={colors.card} />
         </Pressable>
         <Footprints filled={feet} />
@@ -129,7 +129,11 @@ export default function Avonturenpad() {
         size="lg"
         icon="feet"
         label="Ga lopen"
-        onPress={() => router.push({ pathname: '/kind/[id]/lopen', params: { id: child.id } })}
+        onPress={() => {
+          const active = progressFor(child, child.activeStoryId);
+          if (active.done) restartStory(child.id, child.activeStoryId);
+          router.push({ pathname: '/kind/[id]/lopen', params: { id: child.id } });
+        }}
       />
     </Screen>
   );

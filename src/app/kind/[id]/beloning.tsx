@@ -7,7 +7,7 @@ import { Button, Screen, Txt } from '@/components/ui';
 import { images } from '@/data/images';
 import { stories } from '@/data/stories';
 import { useReader } from '@/hooks/useReader';
-import { useApp } from '@/state/AppState';
+import { useApp, vandaag } from '@/state/AppState';
 import { colors } from '@/theme';
 
 export default function Beloning() {
@@ -70,7 +70,7 @@ export default function Beloning() {
       </View>
 
       <View style={{ marginTop: 'auto', alignSelf: 'stretch' }}>
-        <Button size="lg" icon="play" label="Verder" onPress={() => router.dismissTo({ pathname: '/kind/[id]/pad', params: { id: child.id } })} />
+        <Button size="lg" icon="play" label="Verder" onPress={() => router.dismissTo(vandaag(child.id))} />
       </View>
     </Screen>
   );

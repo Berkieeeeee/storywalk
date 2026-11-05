@@ -22,12 +22,27 @@ export const colors = {
   white: '#FFFFFF',
 };
 
+// Kleuren van de schermen met de tabbalk (Vandaag, Verhalen, Ouders) en de luisterboekspeler.
+export const plank = {
+  paper: '#FAF7EF',
+  card: '#FFFFFF',
+  cardSoft: '#FFFEFA',
+  line: '#DFE5D8',
+  peach: '#FFE8D0',
+  title: '#CF7939',
+  accent: '#CA7943',
+  text: '#1C1B17',
+  textSoft: '#282723',
+};
+
 export const fonts = {
   title: 'Fredoka_700Bold',
   titleSemi: 'Fredoka_600SemiBold',
+  medium: 'Nunito_500Medium',
   body: 'Nunito_600SemiBold',
   bodyBold: 'Nunito_700Bold',
   bodyExtra: 'Nunito_800ExtraBold',
+  black: 'Nunito_900Black',
 };
 
 export const radius = { card: 28, button: 999 };

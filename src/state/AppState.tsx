@@ -1,3 +1,4 @@
+import type { Href } from 'expo-router';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type { AvatarKey } from '@/data/images';
 import { stories, Story } from '@/data/stories';
@@ -25,6 +26,10 @@ export type Child = {
   totalSteps: number;
   /** Stapjes per dag, sleutel is YYYY-MM-DD. */
   days: Record<string, number>;
+  /** Seconden voorgelezen per dag, sleutel is YYYY-MM-DD. */
+  listened: Record<string, number>;
+  /** Verhalen waarvoor het kind het scherm 'Hoera, een nieuw verhaal!' al heeft gezien. */
+  seenUnlocks: string[];
   activeStoryId: string;
   progress: Record<string, StoryProgress>;
   stickers: string[];
@@ -54,16 +59,37 @@ export function isUnlocked(child: Child, story: Story) {
   return child.totalSteps >= story.unlockAt;
 }
 
+/** Het scherm Vandaag van een kind. De gegenereerde routetypes kennen /kind/[id] niet, omdat de tabs in een groep staan. */
+export function vandaag(childId: string) {
+  return `/kind/${childId}` as Href;
+}
+
+/** Een verhaal dat net is opengegaan en nog niet is gevierd. */
+export function newlyUnlocked(child: Child) {
+  return stories.find((s) => s.unlockAt > 0 && isUnlocked(child, s) && !child.seenUnlocks.includes(s.id));
+}
+
+/** Het eerstvolgende verhaal dat nog op slot zit. */
+export function nextLocked(child: Child) {
+  return stories.filter((s) => !isUnlocked(child, s)).sort((a, b) => a.unlockAt - b.unlockAt)[0];
+}
+
 type Ctx = {
   ready: boolean;
   state: State;
   hasAccount: boolean;
   getChild: (id: string) => Child | undefined;
+  /** Of de ouderomgeving met de pincode is geopend. Wordt niet bewaard. */
+  parentUnlocked: boolean;
+  setParentUnlocked: (open: boolean) => void;
   createAccount: (input: { parentName: string; pin: string; childName: string; avatar: AvatarKey }) => Promise<void>;
   addChild: (name: string, avatar: AvatarKey) => void;
   removeChild: (id: string) => void;
+  updateProfile: (id: string, patch: { name?: string; avatar?: AvatarKey }) => void;
   updateSettings: (id: string, patch: Partial<ChildSettings>) => void;
   addSteps: (id: string, steps: number) => void;
+  addListened: (id: string, seconds: number) => void;
+  markUnlockSeen: (id: string, storyId: string) => void;
   setActiveStory: (id: string, storyId: string) => void;
   completeChapter: (id: string) => void;
   restartStory: (id: string, storyId: string) => void;
@@ -76,6 +102,15 @@ const AppContext = createContext<Ctx | null>(null);
 
 const newId = () => Math.random().toString(36).slice(2, 10);
 
+// Kinderen die zijn opgeslagen voordat luistertijd en gevierde verhalen bestonden.
+function migrate(c: Child): Child {
+  return {
+    ...c,
+    listened: c.listened ?? {},
+    seenUnlocks: c.seenUnlocks ?? stories.filter((s) => c.totalSteps >= s.unlockAt).map((s) => s.id),
+  };
+}
+
 function makeChild(name: string, avatar: AvatarKey): Child {
   return {
     id: newId(),
@@ -84,6 +119,8 @@ function makeChild(name: string, avatar: AvatarKey): Child {
     settings: { ...defaultSettings },
     totalSteps: 0,
     days: {},
+    listened: {},
+    seenUnlocks: stories.filter((s) => s.unlockAt === 0).map((s) => s.id),
     activeStoryId: stories[0].id,
     progress: {},
     stickers: [],
@@ -93,12 +130,13 @@ function makeChild(name: string, avatar: AvatarKey): Child {
 export function AppStateProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = useState<State>(emptyState);
   const [ready, setReady] = useState(false);
+  const [parentUnlocked, setParentUnlocked] = useState(false);
   const loaded = useRef(false);
 
   useEffect(() => {
     loadJSON<State>()
       .then((saved) => {
-        if (saved) setState(saved);
+        if (saved) setState({ ...saved, children: saved.children.map(migrate) });
       })
       .finally(() => {
         loaded.current = true;
@@ -120,6 +158,8 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       state,
       hasAccount: !!state.parentName,
       getChild: (id) => state.children.find((c) => c.id === id),
+      parentUnlocked,
+      setParentUnlocked,
 
       createAccount: async ({ parentName, pin, childName, avatar }) => {
         await setPin(pin);
@@ -130,6 +170,8 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         setState((s) => ({ ...s, children: [...s.children, makeChild(name, avatar)] })),
 
       removeChild: (id) => setState((s) => ({ ...s, children: s.children.filter((c) => c.id !== id) })),
+
+      updateProfile: (id, patch) => updateChild(id, (c) => ({ ...c, ...patch })),
 
       updateSettings: (id, patch) =>
         updateChild(id, (c) => ({ ...c, settings: { ...c.settings, ...patch } })),
@@ -147,6 +189,17 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
           };
         });
       },
+
+      addListened: (id, seconds) => {
+        if (seconds <= 0) return;
+        updateChild(id, (c) => {
+          const key = todayKey();
+          return { ...c, listened: { ...c.listened, [key]: (c.listened[key] ?? 0) + seconds } };
+        });
+      },
+
+      markUnlockSeen: (id, storyId) =>
+        updateChild(id, (c) => (c.seenUnlocks.includes(storyId) ? c : { ...c, seenUnlocks: [...c.seenUnlocks, storyId] })),
 
       setActiveStory: (id, storyId) => updateChild(id, (c) => ({ ...c, activeStoryId: storyId })),
 
@@ -176,10 +229,11 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
 
       resetEverything: async () => {
         await clearAll();
+        setParentUnlocked(false);
         setState(emptyState);
       },
     }),
-    [ready, state, updateChild],
+    [ready, state, updateChild, parentUnlocked],
   );
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;

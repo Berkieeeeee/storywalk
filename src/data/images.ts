@@ -1,5 +1,4 @@
-// Illustraties. Vervang deze bestanden in assets/images door de originele
-// (scherpere) illustraties uit Figma; de bestandsnamen kunnen hetzelfde blijven.
+// Illustraties uit het Figma-ontwerp.
 export const images = {
   bos: require('../../assets/images/bos.jpg'),
   bospad: require('../../assets/images/bospad.jpg'),

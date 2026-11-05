@@ -1,12 +1,12 @@
 import { Image } from 'expo-image';
-import { Redirect, router, useLocalSearchParams } from 'expo-router';
+import { Redirect, router, useIsFocused, useLocalSearchParams } from 'expo-router';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Icon } from '@/components/Icon';
 import { CircleButton, ProgressRing, Txt } from '@/components/ui';
 import { images } from '@/data/images';
-import { stories } from '@/data/stories';
+import { chapterSeconds, stories } from '@/data/stories';
 import { useReader } from '@/hooks/useReader';
 import { useStepCounter } from '@/hooks/useStepCounter';
 import { progressFor, useApp } from '@/state/AppState';
@@ -16,9 +16,10 @@ type Phase = 'walking' | 'reading' | 'paused';
 
 export default function Loopmodus() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { getChild, addSteps, completeChapter } = useApp();
+  const { getChild, addSteps, addListened, completeChapter } = useApp();
   const { read, stop } = useReader();
   const [phase, setPhase] = useState<Phase>('walking');
+  const focused = useIsFocused();
   const child = getChild(id);
 
   const story = stories.find((s) => s.id === child?.activeStoryId) ?? stories[0];
@@ -27,7 +28,7 @@ export default function Loopmodus() {
   const ready = p.bank >= chapter.steps;
   const remaining = Math.max(0, chapter.steps - p.bank);
 
-  const stepStatus = useStepCounter(!!child && phase !== 'paused', (delta) => child && addSteps(child.id, delta));
+  const stepStatus = useStepCounter(!!child && phase !== 'paused' && focused, (delta) => child && addSteps(child.id, delta));
 
   const taskEnabled = (type?: 'balans' | 'snel') =>
     !!child && !!type && (type === 'balans' ? child.settings.balanceTasks : child.settings.fastTasks);
@@ -53,6 +54,7 @@ export default function Loopmodus() {
     read(`${chapter.title}. ${chapter.text}`, () => {
       if (readingChapter.current !== index) return;
       readingChapter.current = null;
+      addListened(child.id, chapterSeconds(story, index));
       if (chapter.task && taskEnabled(chapter.task.type)) {
         router.push({ pathname: '/kind/[id]/opdracht', params: { id: child.id } });
       } else {

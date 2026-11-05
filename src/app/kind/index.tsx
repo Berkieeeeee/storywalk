@@ -4,7 +4,7 @@ import { Pressable, ScrollView, View } from 'react-native';
 import { Icon } from '@/components/Icon';
 import { Avatar, CircleButton, Screen, Txt } from '@/components/ui';
 import { useReader } from '@/hooks/useReader';
-import { useApp } from '@/state/AppState';
+import { useApp, vandaag } from '@/state/AppState';
 import { colors } from '@/theme';
 
 export default function KindKiezen() {
@@ -29,7 +29,7 @@ export default function KindKiezen() {
             key={c.id}
             accessibilityRole="button"
             accessibilityLabel={c.name}
-            onPress={() => router.push({ pathname: '/kind/[id]/pad', params: { id: c.id } })}
+            onPress={() => router.push(vandaag(c.id))}
             style={({ pressed }) => ({
               flexDirection: 'row',
               alignItems: 'center',
@@ -52,7 +52,7 @@ export default function KindKiezen() {
 
       <Pressable
         accessibilityRole="button"
-        onPress={() => router.push('/ouder/poort')}
+        onPress={() => router.push('/ouder')}
         style={{ alignSelf: 'center', flexDirection: 'row', alignItems: 'center', gap: 8, height: 48, paddingHorizontal: 18 }}
       >
         <Icon name="lock" size={18} color={colors.muted} />

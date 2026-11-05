@@ -1,0 +1,12 @@
+<svg preserveAspectRatio="none" overflow="visible" style="display: block;" width="36" height="36" viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg">
+<g id="Pip the fox">
+<path id="Ear" d="M28.44 0L34.6754 15.12H22.2046L28.44 0Z" fill="#282723"/>
+<path id="Ear_2" d="M7.56 0L13.7954 15.12H1.32462L7.56 0Z" fill="#282723"/>
+<ellipse id="Face" cx="18" cy="20.7" rx="16.56" ry="13.5" fill="#282723"/>
+<ellipse id="Cheek" cx="24.48" cy="24.12" rx="7.92" ry="7.2" fill="#FAF7EF"/>
+<ellipse id="Cheek_2" cx="11.52" cy="24.12" rx="7.92" ry="7.2" fill="#FAF7EF"/>
+<ellipse id="Eye" cx="24.84" cy="18.99" rx="1.44" ry="1.71" fill="#CF7939"/>
+<ellipse id="Eye_2" cx="11.16" cy="18.99" rx="1.44" ry="1.71" fill="#CF7939"/>
+<ellipse id="Nose" cx="18" cy="27.54" rx="2.52" ry="1.98" fill="#CF7939"/>
+</g>
+</svg>
