@@ -18,7 +18,7 @@ export default function Ouderomgeving() {
 
   if (!parentUnlocked) {
     return (
-      <SafeAreaView style={{ flex: 1, backgroundColor: plank.paper }}>
+      <SafeAreaView className="flex-1 bg-plank-paper">
         <ParentGate onBack={() => router.back()} />
       </SafeAreaView>
     );

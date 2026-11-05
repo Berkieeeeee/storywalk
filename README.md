@@ -23,6 +23,17 @@ npx eas-cli@latest build --profile development --platform android
 
 Op iOS werkt de stappenteller in Expo Go op een echte iPhone (niet in de simulator). Zet de iPhone niet op stil, anders hoor je de voorleesstem niet.
 
+Na het wijzigen van `babel.config.js`, `metro.config.js` of `tailwind.config.js` start je Metro opnieuw met `npx expo start -c`.
+
+## Styling
+
+De schermen gebruiken NativeWind 4 met Tailwind CSS 3. Gebruik `className`-utilities voor layout, kleuren en typografie. Alleen runtime-waarden die tijdens het gebruik worden berekend, zoals voortgangspercentages en gemeten posities, blijven als React Native `style`-waarden staan.
+
+- De kleuren staan zowel in `src/theme.ts` als in `tailwind.config.js`. Houd ze gelijk.
+- Klassen die in code worden samengesteld, zoals `text-[${size}px]`, werken alleen als ze in de `safelist` van `tailwind.config.js` staan.
+- Geef een afbeelding (`expo-image`) óf `className` óf `style`, niet allebei. In de browser valt de afbeelding anders weg.
+- Twee klassen voor dezelfde eigenschap, zoals `text-sm` en `text-[13px]`, winnen op volgorde in de CSS, niet op volgorde in `className`.
+
 ## Wat zit erin
 
 | Requirement | Waar |

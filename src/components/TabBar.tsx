@@ -1,10 +1,10 @@
-import { Image } from 'expo-image';
 import type { BottomTabBarProps } from 'expo-router/js-tabs';
 import React from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { images, ImageKey } from '@/data/images';
-import { colors, fonts, plank } from '@/theme';
+import { plank } from '@/theme';
 import { Glyph, GlyphName } from './Glyph';
+import { Image } from './NativeWindImage';
 import { T } from './plank';
 
 function useTabPress({ state, emitter, navigateToTab }: BottomTabBarProps) {
@@ -28,16 +28,8 @@ export function TabBar(props: BottomTabBarProps) {
   return (
     <View
       role="tablist"
-      style={{
-        flexDirection: 'row',
-        gap: 8,
-        paddingTop: 10,
-        paddingBottom: Math.max(insets.bottom, 12),
-        paddingHorizontal: 24,
-        backgroundColor: plank.cardSoft,
-        borderTopWidth: 1,
-        borderTopColor: plank.line,
-      }}
+      className="flex-row gap-2 border-t border-plank-line bg-plank-cardSoft px-6 pt-2.5"
+      style={{ paddingBottom: Math.max(insets.bottom, 12) }}
     >
       {state.routes.map((route, i) => {
         const tab = PARENT_TABS[route.name];
@@ -51,18 +43,9 @@ export function TabBar(props: BottomTabBarProps) {
             accessibilityState={{ selected: focused }}
             accessibilityLabel={tab.label}
             onPress={() => press(route.key, focused)}
-            style={{ flex: 1, alignItems: 'center', gap: 3 }}
+            className="flex-1 items-center gap-[3px]"
           >
-            <View
-              style={{
-                width: 58,
-                height: 30,
-                borderRadius: 100,
-                alignItems: 'center',
-                justifyContent: 'center',
-                backgroundColor: focused ? plank.peach : plank.cardSoft,
-              }}
-            >
+            <View className={`h-[30px] w-[58px] items-center justify-center rounded-full ${focused ? 'bg-plank-peach' : 'bg-plank-cardSoft'}`}>
               <Glyph name={tab.icon} />
             </View>
             <T size={12} weight={focused ? 'extra' : 'semi'} color={focused ? plank.accent : plank.text} leading={1.35}>
@@ -88,15 +71,8 @@ export function KidTabBar(props: BottomTabBarProps) {
   return (
     <View
       role="tablist"
-      style={{
-        flexDirection: 'row',
-        paddingTop: 10,
-        paddingBottom: Math.max(insets.bottom, 12),
-        paddingHorizontal: 24,
-        backgroundColor: colors.card,
-        borderTopWidth: 1,
-        borderTopColor: colors.line,
-      }}
+      className="flex-row border-t border-line bg-card px-6 pt-2.5"
+      style={{ paddingBottom: Math.max(insets.bottom, 12) }}
     >
       {state.routes.map((route, i) => {
         const tab = KID_TABS[route.name];
@@ -110,21 +86,14 @@ export function KidTabBar(props: BottomTabBarProps) {
             accessibilityState={{ selected: focused }}
             accessibilityLabel={tab.label}
             onPress={() => press(route.key, focused)}
-            style={{ flex: 1, alignItems: 'center', gap: 4 }}
+            className="flex-1 items-center gap-1"
           >
             <Image
               source={images[tab.image]}
-              style={{
-                width: 54,
-                height: 54,
-                borderRadius: 27,
-                borderWidth: 4,
-                borderColor: focused ? colors.orange : colors.card,
-                opacity: focused ? 1 : 0.6,
-              }}
+              className={`h-[54px] w-[54px] rounded-full border-4 ${focused ? 'border-orange' : 'border-card opacity-60'}`}
               contentFit="cover"
             />
-            <Text style={{ fontFamily: fonts.bodyExtra, fontSize: 15, color: focused ? colors.clay : colors.muted }}>{tab.label}</Text>
+            <Text className={`font-nunito-extra text-[15px] ${focused ? 'text-clay' : 'text-muted'}`}>{tab.label}</Text>
           </Pressable>
         );
       })}

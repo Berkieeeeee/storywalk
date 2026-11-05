@@ -15,15 +15,15 @@ export default function Toezicht() {
 
   if (!parentUnlocked) {
     return (
-      <SafeAreaView style={{ flex: 1, backgroundColor: plank.paper }}>
+      <SafeAreaView className="flex-1 bg-plank-paper">
         <ParentGate onBack={() => router.back()} />
       </SafeAreaView>
     );
   }
 
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: plank.paper }}>
-      <ScrollView contentContainerStyle={{ paddingHorizontal: 24, paddingTop: 12, paddingBottom: 28, gap: 16 }}>
+    <SafeAreaView className="flex-1 bg-plank-paper">
+      <ScrollView contentContainerClassName="gap-4 px-6 pt-3 pb-7">
         <ParentHeader title="Ouderlijk toezicht" subtitle="Oudercode, luistertijd en privacy" />
 
         <ChangePin />
@@ -51,7 +51,7 @@ export default function Toezicht() {
               resetEverything();
             })
           }
-          style={{ paddingVertical: 6 }}
+          className="py-1.5"
         >
           <T size={15} weight="extra" color="#B3261E">
             Account en alle gegevens wissen
@@ -102,7 +102,7 @@ function ChangePin() {
       {step === 'idle' || step === 'saved' ? (
         <>
           <T size={14}>{step === 'saved' ? 'De nieuwe oudercode is bewaard.' : 'Met deze vier cijfers open je de ouderomgeving. Kies iets wat je kind niet weet.'}</T>
-          <PillButton label="Oudercode wijzigen" variant="secondary" height={46} size={16} onPress={() => setStep('new')} style={{ borderWidth: 1, borderColor: plank.line }} />
+          <PillButton label="Oudercode wijzigen" variant="secondary" height={46} size={16} onPress={() => setStep('new')} className="border border-plank-line" />
         </>
       ) : (
         <>
@@ -118,7 +118,7 @@ function ChangePin() {
               setFirst('');
               setStep('idle');
             }}
-            style={{ alignSelf: 'center', paddingVertical: 6 }}
+            className="self-center py-1.5"
           >
             <T size={15} weight="extra" color={plank.accent}>
               Annuleren
@@ -137,12 +137,12 @@ function ListenRow({ child }: { child: Child }) {
     return sum + (child.listened[todayKey(d)] ?? 0);
   }, 0);
   return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+    <View className="flex-row items-center gap-3">
       <Avatar avatar={child.avatar} size={36} />
-      <T size={15} weight="bold" style={{ flex: 1 }}>
+      <T size={15} weight="bold" className="flex-1">
         {child.name}
       </T>
-      <View style={{ alignItems: 'flex-end' }}>
+      <View className="items-end">
         <T size={13} weight="extra" color={plank.accent}>
           Vandaag {listenTime(child.listened[todayKey()] ?? 0)}
         </T>
@@ -154,7 +154,7 @@ function ListenRow({ child }: { child: Child }) {
 
 function Card({ title, children }: { title: string; children: React.ReactNode }) {
   return (
-    <View style={{ gap: 12, padding: 16, borderRadius: 24, borderWidth: 1, borderColor: plank.line, backgroundColor: plank.cardSoft }}>
+    <View className="gap-3 rounded-3xl border border-plank-line bg-plank-cardSoft p-4">
       <T size={16} weight="extra" color={plank.title}>
         {title}
       </T>

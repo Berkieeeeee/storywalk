@@ -1,8 +1,9 @@
-import { Image } from 'expo-image';
 import { Redirect, router, useLocalSearchParams } from 'expo-router';
 import React, { useEffect } from 'react';
 import { View } from 'react-native';
-import Svg, { G, Path } from 'react-native-svg';
+import { G, Path } from 'react-native-svg';
+import { Image } from '@/components/NativeWindImage';
+import { Svg } from '@/components/NativeWindSvg';
 import { Button, Screen, Txt } from '@/components/ui';
 import { images } from '@/data/images';
 import { stories } from '@/data/stories';
@@ -29,13 +30,13 @@ export default function Beloning() {
   const slots = Array.from({ length: Math.max(6, stories.length) });
 
   return (
-    <Screen style={{ alignItems: 'center', gap: 20 }}>
-      <Txt variant="title" style={{ marginTop: 16, fontSize: 38, lineHeight: 44 }}>
+    <Screen className="items-center gap-5">
+      <Txt variant="title" className="mt-4 text-[38px] leading-[44px]">
         Goed gedaan!
       </Txt>
 
-      <View style={{ width: 220, height: 220, alignItems: 'center', justifyContent: 'center' }}>
-        <Svg width={220} height={220} viewBox="0 0 220 220" style={{ position: 'absolute' }}>
+      <View className="h-[220px] w-[220px] items-center justify-center">
+        <Svg width={220} height={220} viewBox="0 0 220 220" className="absolute inset-0">
           <G fill={colors.gold}>
             <Path d="M110 0 L118 30 L102 30Z" />
             <Path d="M110 220 L102 190 L118 190Z" />
@@ -47,31 +48,31 @@ export default function Beloning() {
             <Path d="M32 188 L50 164 L56 170Z" />
           </G>
         </Svg>
-        <Image source={images[story.sticker]} style={{ width: 160, height: 160, borderRadius: 80, borderWidth: 6, borderColor: colors.gold }} contentFit="cover" />
+        <Image source={images[story.sticker]} className="h-40 w-40 rounded-full border-[6px] border-gold" contentFit="cover" />
       </View>
 
-      <View style={{ alignItems: 'center', gap: 4 }}>
+      <View className="items-center gap-1">
         <Txt variant="h3">{story.title} is uit!</Txt>
         <Txt variant="small">De sticker zit in je stickerboek.</Txt>
       </View>
 
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12, justifyContent: 'center' }}>
+      <View className="flex-row flex-wrap justify-center gap-3">
         {slots.map((_, i) => {
           const s = stories.find((st) => st.id === child.stickers[i]);
           return s ? (
             <Image
               key={i}
               source={images[s.sticker]}
-              style={{ width: 96, height: 96, borderRadius: 24, borderWidth: s.id === story.id ? 4 : 0, borderColor: colors.gold }}
+              className={`h-24 w-24 rounded-3xl ${s.id === story.id ? 'border-4 border-gold' : ''}`}
               contentFit="cover"
             />
           ) : (
-            <View key={i} style={{ width: 96, height: 96, borderRadius: 24, borderWidth: 3, borderStyle: 'dashed', borderColor: colors.dash }} />
+            <View key={i} className="h-24 w-24 rounded-3xl border-[3px] border-dashed border-dash" />
           );
         })}
       </View>
 
-      <View style={{ marginTop: 'auto', alignSelf: 'stretch' }}>
+      <View className="mt-auto self-stretch">
         <Button size="lg" icon="play" label="Verder" onPress={verder} />
       </View>
     </Screen>

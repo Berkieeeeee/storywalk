@@ -1,37 +1,80 @@
 import { Image } from 'expo-image';
 import React from 'react';
-import { Pressable, StyleProp, StyleSheet, Text, TextProps, View, ViewStyle } from 'react-native';
+import { Pressable, Text, TextProps, View } from 'react-native';
 import { Edge, SafeAreaView } from 'react-native-safe-area-context';
-import Svg, { Circle } from 'react-native-svg';
+import { Circle } from 'react-native-svg';
 import { avatars, AvatarKey } from '@/data/images';
-import { colors, fonts } from '@/theme';
+import { colors } from '@/theme';
 import { Icon, IconName } from './Icon';
+import { Svg } from './NativeWindSvg';
 
-type TxtProps = TextProps & {
+type TxtProps = Omit<TextProps, 'style'> & {
   variant?: 'title' | 'h2' | 'h3' | 'body' | 'small' | 'label';
   color?: string;
   center?: boolean;
+  className?: string;
 };
 
-export function Txt({ variant = 'body', color, center, style, ...rest }: TxtProps) {
-  return <Text {...rest} style={[styles[variant], color ? { color } : null, center ? { textAlign: 'center' } : null, style]} />;
+const textClasses = {
+  title: 'font-title text-[32px] leading-9 text-ink',
+  h2: 'font-title text-[26px] leading-[30px] text-ink',
+  h3: 'font-title-semi text-xl leading-6 text-ink',
+  body: 'font-nunito-semi text-[17px] leading-6 text-ink',
+  small: 'font-nunito-semi text-sm leading-[19px] text-muted',
+  label: 'font-nunito-extra text-[15px] text-ink',
+};
+
+const textColors: Record<string, string> = {
+  [colors.cream]: 'text-cream',
+  [colors.card]: 'text-card',
+  [colors.line]: 'text-line',
+  [colors.sand]: 'text-sand',
+  [colors.dash]: 'text-dash',
+  [colors.ink]: 'text-ink',
+  [colors.muted]: 'text-muted',
+  [colors.clay]: 'text-clay',
+  [colors.clayDark]: 'text-clayDark',
+  [colors.claySoft]: 'text-claySoft',
+  [colors.orange]: 'text-orange',
+  [colors.green]: 'text-green',
+  [colors.greenSoft]: 'text-greenSoft',
+  [colors.greenDark]: 'text-greenDark',
+  [colors.night]: 'text-night',
+  [colors.night2]: 'text-night2',
+  [colors.night3]: 'text-night3',
+  [colors.nightText]: 'text-nightText',
+  [colors.moon]: 'text-moon',
+  [colors.gold]: 'text-gold',
+  [colors.white]: 'text-white',
+  '#B3261E': 'text-danger',
+};
+
+export function Txt({ variant = 'body', color, center, className = '', ...rest }: TxtProps) {
+  const colorClass = color ? textColors[color] : undefined;
+  return (
+    <Text
+      {...rest}
+      className={`${textClasses[variant]} ${colorClass ?? ''} ${center ? 'text-center' : ''} ${className}`}
+      style={color && !colorClass ? { color } : undefined}
+    />
+  );
 }
 
 export function Screen({
   children,
   dark,
-  style,
+  className = '',
   edges,
 }: {
   children: React.ReactNode;
   dark?: boolean;
-  style?: StyleProp<ViewStyle>;
+  className?: string;
   /** Zonder 'bottom' als er een tabbalk onder het scherm staat. */
   edges?: Edge[];
 }) {
   return (
-    <SafeAreaView edges={edges} style={{ flex: 1, backgroundColor: dark ? colors.night : colors.cream }}>
-      <View style={[{ flex: 1, paddingHorizontal: 20, paddingTop: 12, paddingBottom: 20, gap: 18 }, style]}>{children}</View>
+    <SafeAreaView edges={edges} className={`flex-1 ${dark ? 'bg-night' : 'bg-cream'}`}>
+      <View className={`flex-1 gap-[18px] px-5 pt-3 pb-5 ${className}`}>{children}</View>
     </SafeAreaView>
   );
 }
@@ -46,23 +89,19 @@ type ButtonProps = {
 };
 
 export function Button({ label, onPress, icon, variant = 'primary', size = 'md', disabled }: ButtonProps) {
-  const bg = variant === 'primary' ? colors.clay : variant === 'moon' ? colors.moon : colors.card;
-  const fg = variant === 'primary' ? colors.white : variant === 'moon' ? colors.night : colors.ink;
-  const h = size === 'lg' ? 80 : 58;
+  const bg = variant === 'primary' ? 'bg-clay' : variant === 'moon' ? 'bg-moon' : 'border-2 border-line bg-card';
+  const fg = variant === 'primary' ? 'text-white' : variant === 'moon' ? 'text-night' : 'text-ink';
+  const h = size === 'lg' ? 'h-20' : 'h-[58px]';
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={label}
       disabled={disabled}
       onPress={onPress}
-      style={({ pressed }) => [
-        styles.button,
-        { height: h, borderRadius: h / 2, backgroundColor: bg, opacity: disabled ? 0.5 : pressed ? 0.85 : 1 },
-        variant === 'secondary' && { borderWidth: 2, borderColor: colors.line },
-      ]}
+      className={`flex-row items-center justify-center gap-3 rounded-full px-6 ${h} ${bg} active:opacity-[0.85] disabled:opacity-50`}
     >
-      {icon ? <Icon name={icon} size={size === 'lg' ? 32 : 22} color={fg} /> : null}
-      <Text style={[styles.buttonText, { color: fg, fontSize: size === 'lg' ? 26 : 19 }]}>{label}</Text>
+      {icon ? <Icon name={icon} size={size === 'lg' ? 32 : 22} color={variant === 'primary' ? colors.white : variant === 'moon' ? colors.night : colors.ink} /> : null}
+      <Text className={`font-title ${size === 'lg' ? 'text-[26px]' : 'text-[19px]'} ${fg}`}>{label}</Text>
     </Pressable>
   );
 }
@@ -87,10 +126,8 @@ export function CircleButton({
       accessibilityRole="button"
       accessibilityLabel={label}
       onPress={onPress}
-      style={({ pressed }) => [
-        { width: size, height: size, borderRadius: size / 2, backgroundColor: bg, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.8 : 1 },
-        bg === colors.card && { borderWidth: 1, borderColor: colors.line },
-      ]}
+      className={`items-center justify-center active:opacity-80 ${bg === colors.card ? 'border border-line' : ''}`}
+      style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: bg }}
     >
       <Icon name={icon} size={size * 0.46} color={color} />
     </Pressable>
@@ -108,8 +145,8 @@ export function Avatar({ avatar, size = 56, border }: { avatar: AvatarKey; size?
   );
 }
 
-export function Card({ children, style }: { children: React.ReactNode; style?: StyleProp<ViewStyle> }) {
-  return <View style={[styles.card, style]}>{children}</View>;
+export function Card({ children, className = '' }: { children: React.ReactNode; className?: string }) {
+  return <View className={`rounded-[28px] border border-line bg-card p-4 ${className}`}>{children}</View>;
 }
 
 /** Ring die laat zien hoe ver het kind is (0 tot 1). */
@@ -119,8 +156,8 @@ export function ProgressRing({ size, progress, track, fill, children }: { size: 
   const c = 2 * Math.PI * r;
   const p = Math.max(0, Math.min(1, progress));
   return (
-    <View style={{ width: size, height: size, alignItems: 'center', justifyContent: 'center' }}>
-      <Svg width={size} height={size} style={StyleSheet.absoluteFill}>
+    <View className="items-center justify-center" style={{ width: size, height: size }}>
+      <Svg width={size} height={size} className="absolute inset-0">
         <Circle cx={size / 2} cy={size / 2} r={r} stroke={track} strokeWidth={stroke} fill="none" />
         <Circle
           cx={size / 2}
@@ -142,22 +179,10 @@ export function ProgressRing({ size, progress, track, fill, children }: { size: 
 /** Rij voetjes: hoeveel stukjes van het dagdoel al gelopen zijn. Voor kinderen die nog niet lezen. */
 export function Footprints({ filled, total = 5 }: { filled: number; total?: number }) {
   return (
-    <View style={{ flexDirection: 'row', gap: 6 }} accessibilityLabel={`${filled} van de ${total} voetjes`}>
+    <View className="flex-row gap-1.5" accessibilityLabel={`${filled} van de ${total} voetjes`}>
       {Array.from({ length: total }).map((_, i) => (
         <Icon key={i} name="foot" size={32} color={i < filled ? colors.green : colors.sand} />
       ))}
     </View>
   );
 }
-
-const styles = StyleSheet.create({
-  title: { fontFamily: fonts.title, fontSize: 32, lineHeight: 36, color: colors.ink },
-  h2: { fontFamily: fonts.title, fontSize: 26, lineHeight: 30, color: colors.ink },
-  h3: { fontFamily: fonts.titleSemi, fontSize: 20, lineHeight: 24, color: colors.ink },
-  body: { fontFamily: fonts.body, fontSize: 17, lineHeight: 24, color: colors.ink },
-  small: { fontFamily: fonts.body, fontSize: 14, lineHeight: 19, color: colors.muted },
-  label: { fontFamily: fonts.bodyExtra, fontSize: 15, color: colors.ink },
-  button: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 12, paddingHorizontal: 24 },
-  buttonText: { fontFamily: fonts.title },
-  card: { backgroundColor: colors.card, borderRadius: 28, padding: 16, borderWidth: 1, borderColor: colors.line },
-});

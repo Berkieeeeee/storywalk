@@ -1,17 +1,16 @@
 import React from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { colors, fonts } from '@/theme';
+import { Pressable, Text, View } from 'react-native';
 import { Icon } from './Icon';
 
 export const PIN_LENGTH = 4;
 
 export function PinDots({ length, error }: { length: number; error?: boolean }) {
   return (
-    <View style={styles.dots} accessibilityLabel={`${length} van de ${PIN_LENGTH} cijfers ingevuld`}>
+    <View className="flex-row justify-center gap-[18px]" accessibilityLabel={`${length} van de ${PIN_LENGTH} cijfers ingevuld`}>
       {Array.from({ length: PIN_LENGTH }).map((_, i) => (
         <View
           key={i}
-          style={[styles.dot, i < length ? { backgroundColor: error ? '#B3261E' : colors.clay } : { borderWidth: 2, borderColor: '#CDBFA8' }]}
+          className={`h-[18px] w-[18px] rounded-full ${i < length ? (error ? 'bg-danger' : 'bg-clay') : 'border-2 border-[#CDBFA8]'}`}
         />
       ))}
     </View>
@@ -28,22 +27,22 @@ export function PinPad({ value, onChange }: { value: string; onChange: (v: strin
     ['7', '8', '9'],
   ];
   return (
-    <View style={{ gap: 14, paddingHorizontal: 8 }}>
+    <View className="gap-3.5 px-2">
       {rows.map((r) => (
-        <View key={r.join('')} style={styles.row}>
+        <View key={r.join('')} className="flex-row gap-3.5">
           {r.map((d) => (
             <Key key={d} label={d} onPress={() => press(d)} />
           ))}
         </View>
       ))}
-      <View style={styles.row}>
-        <View style={{ flex: 1 }} />
+      <View className="flex-row gap-3.5">
+        <View className="flex-1" />
         <Key label="0" onPress={() => press('0')} />
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Wis laatste cijfer"
           onPress={() => onChange(value.slice(0, -1))}
-          style={[styles.key, { backgroundColor: 'transparent', borderWidth: 0 }]}
+          className="h-[68px] flex-1 items-center justify-center rounded-[34px]"
         >
           <Icon name="delete" size={30} />
         </Pressable>
@@ -54,16 +53,8 @@ export function PinPad({ value, onChange }: { value: string; onChange: (v: strin
 
 function Key({ label, onPress }: { label: string; onPress: () => void }) {
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} style={({ pressed }) => [styles.key, pressed && { backgroundColor: colors.claySoft }]}>
-      <Text style={styles.keyText}>{label}</Text>
+    <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} className="h-[68px] flex-1 items-center justify-center rounded-[34px] border border-line bg-card active:bg-claySoft">
+      <Text className="font-title-semi text-[28px] text-ink">{label}</Text>
     </Pressable>
   );
 }
-
-const styles = StyleSheet.create({
-  dots: { flexDirection: 'row', justifyContent: 'center', gap: 18 },
-  dot: { width: 18, height: 18, borderRadius: 9 },
-  row: { flexDirection: 'row', gap: 14 },
-  key: { flex: 1, height: 68, borderRadius: 34, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.line, alignItems: 'center', justifyContent: 'center' },
-  keyText: { fontFamily: fonts.titleSemi, fontSize: 28, color: colors.ink },
-});

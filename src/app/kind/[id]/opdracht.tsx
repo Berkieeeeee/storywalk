@@ -1,9 +1,9 @@
 import * as Haptics from 'expo-haptics';
-import { Image } from 'expo-image';
 import { Redirect, router, useLocalSearchParams } from 'expo-router';
 import React, { useEffect, useRef, useState } from 'react';
 import { Platform, View } from 'react-native';
 import { Icon } from '@/components/Icon';
+import { Image } from '@/components/NativeWindImage';
 import { Button, Card, CircleButton, Screen, Txt } from '@/components/ui';
 import { images } from '@/data/images';
 import { stories } from '@/data/stories';
@@ -69,35 +69,35 @@ export default function Opdracht() {
 
   return (
     <Screen>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
+      <View className="flex-row items-center gap-3.5">
         <CircleButton icon="speaker" label="Lees de opdracht voor" size={60} bg={colors.clay} color={colors.white} onPress={() => read(`${task.title}. ${task.instruction}`)} />
-        <Txt variant="h2" style={{ flex: 1 }}>
+        <Txt variant="h2" className="flex-1">
           {task.title}
         </Txt>
       </View>
 
-      <Image source={images[story.cover]} style={{ width: '100%', height: 260, borderRadius: 32 }} contentFit="cover" />
+      <Image source={images[story.cover]} className="h-[260px] w-full rounded-[32px]" contentFit="cover" />
 
-      <Card style={{ flexDirection: 'row', alignItems: 'center', gap: 18 }}>
+      <Card className="flex-row items-center gap-[18px]">
         {task.type === 'balans' ? <Icon name="figure" size={70} /> : <Icon name="feet" size={70} color={colors.ink} />}
-        <View style={{ flex: 1, gap: 10 }}>
+        <View className="flex-1 gap-2.5">
           <Txt variant="h3">{task.instruction}</Txt>
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }} accessibilityLabel={`${count} van de ${target}`}>
+          <View className="flex-row flex-wrap gap-1.5" accessibilityLabel={`${count} van de ${target}`}>
             {Array.from({ length: target }).map((_, i) => (
-              <View key={i} style={{ width: target > 5 ? 20 : 30, height: target > 5 ? 20 : 30, borderRadius: 15, backgroundColor: i < count ? colors.green : colors.sand }} />
+              <View key={i} className={`${target > 5 ? 'h-5 w-5' : 'h-[30px] w-[30px]'} rounded-full ${i < count ? 'bg-green' : 'bg-sand'}`} />
             ))}
           </View>
         </View>
       </Card>
 
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, padding: 14, borderRadius: 20, backgroundColor: colors.greenSoft }}>
+      <View className="flex-row items-center gap-2.5 rounded-[20px] bg-greenSoft p-3.5">
         <Icon name="heart" size={22} color={colors.greenDark} />
-        <Txt color={colors.greenDark} style={{ flex: 1, fontSize: 15 }}>
+        <Txt color={colors.greenDark} className="flex-1 text-[15px]">
           {task.type === 'balans' ? 'Houd je vast aan een stoel of muur als dat fijn is.' : 'Kijk goed waar je loopt. Rustig aan mag ook.'}
         </Txt>
       </View>
 
-      <View style={{ marginTop: 'auto', gap: 12 }}>
+      <View className="mt-auto gap-3">
         {!running ? (
           <Button label={task.type === 'balans' ? 'Ik sta klaar!' : 'Start!'} icon="play" onPress={() => setRunning(true)} />
         ) : task.type === 'snel' && stepStatus !== 'active' ? (

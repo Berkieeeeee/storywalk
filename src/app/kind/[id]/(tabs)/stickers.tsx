@@ -1,7 +1,7 @@
-import { Image } from 'expo-image';
 import React from 'react';
-import { ScrollView, StyleSheet, View } from 'react-native';
+import { ScrollView, Text, View } from 'react-native';
 import { Icon } from '@/components/Icon';
+import { Image } from '@/components/NativeWindImage';
 import { Card, CircleButton, Footprints, ProgressRing, Screen, Txt } from '@/components/ui';
 import { images } from '@/data/images';
 import { stories } from '@/data/stories';
@@ -44,72 +44,67 @@ export default function Stickerboek() {
     );
 
   return (
-    <Screen edges={['top']} style={{ gap: 18 }}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
+    <Screen edges={['top']}>
+      <View className="flex-row items-center gap-3.5">
         <CircleButton icon="speaker" label="Voorlezen" size={64} bg={colors.clay} color={colors.white} onPress={speak} />
-        <Txt variant="title" style={{ flex: 1 }}>
+        <Txt variant="title" className="flex-1">
           Mijn stickers
         </Txt>
       </View>
 
-      <ScrollView contentContainerStyle={{ gap: 16, paddingBottom: 8 }}>
+      <ScrollView contentContainerClassName="gap-4 pb-2">
         {next ? (
-          <Card style={{ flexDirection: 'row', alignItems: 'center', gap: 18 }}>
+          <Card className="flex-row items-center gap-[18px]">
             <ProgressRing size={124} progress={piecesDone / next.chapters.length} track={colors.sand} fill={colors.green}>
-              <Image source={images[next.sticker]} style={{ width: 92, height: 92, borderRadius: 46, opacity: 0.85 }} contentFit="cover" />
+              <Image source={images[next.sticker]} className="h-[92px] w-[92px] rounded-full opacity-[0.85]" contentFit="cover" />
             </ProgressRing>
-            <View style={{ flex: 1, gap: 8 }}>
+            <View className="flex-1 gap-2">
               <Txt variant="h3">Volgende sticker</Txt>
-              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }} accessibilityLabel={`${piecesDone} van de ${next.chapters.length} stukjes`}>
+              <View className="flex-row flex-wrap gap-1.5" accessibilityLabel={`${piecesDone} van de ${next.chapters.length} stukjes`}>
                 {next.chapters.map((_, i) => (
-                  <View key={i} style={{ width: 22, height: 22, borderRadius: 11, backgroundColor: i < piecesDone ? colors.green : colors.sand }} />
+                  <View key={i} className={`h-[22px] w-[22px] rounded-full ${i < piecesDone ? 'bg-green' : 'bg-sand'}`} />
                 ))}
               </View>
               <Txt variant="small">Nog {piecesLeft} stukjes lopen</Txt>
             </View>
           </Card>
         ) : (
-          <Card style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
+          <Card className="flex-row items-center gap-3.5">
             <Icon name="star" size={48} color={colors.gold} />
-            <Txt variant="h3" style={{ flex: 1 }}>
+            <Txt variant="h3" className="flex-1">
               Je hebt alle stickers die nu open zijn!
             </Txt>
           </Card>
         )}
 
-        <Card style={{ flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: goalDone ? colors.greenSoft : colors.card }}>
-          <View style={{ flex: 1, gap: 8 }}>
+        <View className={`flex-row items-center gap-3 rounded-[28px] border border-line p-4 ${goalDone ? 'bg-greenSoft' : 'bg-card'}`}>
+          <View className="flex-1 gap-2">
             <Txt variant="label">Vandaag</Txt>
             <Footprints filled={feet} />
           </View>
-          <View style={{ alignItems: 'center', opacity: goalDone ? 1 : 0.25 }} accessibilityLabel={goalDone ? 'Dagdoel gehaald' : 'Dagdoel nog niet gehaald'}>
+          <View className={`items-center ${goalDone ? '' : 'opacity-25'}`} accessibilityLabel={goalDone ? 'Dagdoel gehaald' : 'Dagdoel nog niet gehaald'}>
             <Icon name="star" size={52} color={colors.gold} />
           </View>
-        </Card>
+        </View>
 
         <Txt variant="h3">Stickerboek</Txt>
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 14, justifyContent: 'space-between' }}>
+        <View className="flex-row flex-wrap justify-between gap-3.5">
           {stories.map((s) => {
             const has = child.stickers.includes(s.id);
             const open = isUnlocked(child, s);
             return (
-              <View key={s.id} style={{ width: 100, alignItems: 'center', gap: 6 }} accessible accessibilityLabel={`${s.title}: ${has ? 'sticker verdiend' : open ? 'nog te verdienen' : 'op slot'}`}>
-                <View style={{ width: 100, height: 100 }}>
+              <View key={s.id} className="w-[100px] items-center gap-1.5" accessible accessibilityLabel={`${s.title}: ${has ? 'sticker verdiend' : open ? 'nog te verdienen' : 'op slot'}`}>
+                <View className="h-[100px] w-[100px]">
                   <Image
                     source={images[s.sticker]}
-                    style={[
-                      styles.sticker,
-                      has ? { borderColor: colors.gold, borderWidth: 5 } : { opacity: 0.3, borderColor: colors.dash, borderWidth: 3, borderStyle: 'dashed' },
-                    ]}
+                    className={`h-[100px] w-[100px] rounded-full ${has ? 'border-[5px] border-gold' : 'border-[3px] border-dashed border-dash opacity-30'}`}
                     contentFit="cover"
                   />
-                  <View style={[styles.badge, { backgroundColor: has ? colors.green : colors.card }]}>
+                  <View className={`absolute -right-0.5 -bottom-0.5 h-9 w-9 items-center justify-center rounded-full border-[3px] border-cream ${has ? 'bg-green' : 'bg-card'}`}>
                     {has ? <Icon name="check" size={18} color={colors.white} /> : open ? <Icon name="foot" size={18} color={colors.greenDark} /> : <Icon name="lock" size={18} />}
                   </View>
                 </View>
-                <Txt variant="small" center style={{ color: colors.ink, fontSize: 13 }}>
-                  {s.title}
-                </Txt>
+                <Text className="text-center font-nunito-semi text-[13px] leading-[18px] text-ink">{s.title}</Text>
               </View>
             );
           })}
@@ -118,19 +113,3 @@ export default function Stickerboek() {
     </Screen>
   );
 }
-
-const styles = StyleSheet.create({
-  sticker: { width: 100, height: 100, borderRadius: 50 },
-  badge: {
-    position: 'absolute',
-    right: -2,
-    bottom: -2,
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 3,
-    borderColor: colors.cream,
-  },
-});
