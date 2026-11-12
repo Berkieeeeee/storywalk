@@ -39,7 +39,13 @@
           "motionPermission": "StoryWalk telt je stapjes, zodat het verhaal verder gaat als je loopt."
         }
       ],
-      "expo-sqlite"
+      "expo-sqlite",
+      [
+        "expo-asset",
+        {
+          "assets": ["./assets/models"]
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true

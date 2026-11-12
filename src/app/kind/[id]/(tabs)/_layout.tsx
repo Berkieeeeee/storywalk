@@ -20,6 +20,7 @@ export default function KindTabs() {
       <Tabs tabBar={(props) => <TabBar {...props} />} screenOptions={{ headerShown: false, sceneStyle: { backgroundColor: plank.paper } }}>
         <Tabs.Screen name="index" options={{ title: 'Vandaag' }} />
         <Tabs.Screen name="verhalen" options={{ title: 'Verhalen' }} />
+        <Tabs.Screen name="schatten" options={{ title: 'Schatten' }} />
         <Tabs.Screen name="ouders" options={{ title: 'Ouders' }} />
       </Tabs>
     </ChildIdContext.Provider>

@@ -9,6 +9,7 @@ import { T } from './plank';
 const TABS: Record<string, { label: string; icon: GlyphName }> = {
   index: { label: 'Vandaag', icon: 'house-22' },
   verhalen: { label: 'Verhalen', icon: 'book-open-22' },
+  schatten: { label: 'Schatten', icon: 'pip' },
   ouders: { label: 'Ouders', icon: 'lock-22' },
 };
 
