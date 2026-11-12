@@ -13,7 +13,9 @@
     },
     "android": {
       "package": "nl.storywalk.app",
-      "permissions": ["android.permission.ACTIVITY_RECOGNITION"],
+      "permissions": [
+        "android.permission.ACTIVITY_RECOGNITION"
+      ],
       "adaptiveIcon": {
         "backgroundColor": "#FBF4E8",
         "foregroundImage": "./assets/android-icon-foreground.png",
@@ -36,7 +38,8 @@
         {
           "motionPermission": "StoryWalk telt je stapjes, zodat het verhaal verder gaat als je loopt."
         }
-      ]
+      ],
+      "expo-sqlite"
     ],
     "experiments": {
       "typedRoutes": true
