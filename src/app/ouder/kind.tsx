@@ -2,13 +2,16 @@ import { router, useLocalSearchParams } from 'expo-router';
 import React, { useState } from 'react';
 import { Pressable, ScrollView, Switch, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { confirm, ParentGate, ParentHeader } from '@/components/ouder';
+import { confirm, notify, ParentGate, ParentHeader } from '@/components/ouder';
 import { PillButton, T } from '@/components/plank';
 import { Avatar } from '@/components/ui';
 import { avatars, AvatarKey } from '@/data/images';
 import { stories } from '@/data/stories';
+import { AccountError } from '@/state/accounts';
 import { Child, isUnlocked, progressFor, useApp } from '@/state/AppState';
 import { plank } from '@/theme';
+
+const errorText = (e: unknown) => (e instanceof AccountError ? e.message : 'Er ging iets mis. Probeer het opnieuw.');
 
 export default function Kindaccount() {
   const { id } = useLocalSearchParams<{ id?: string }>();
@@ -88,8 +91,9 @@ function ChildSettings({ child }: { child: Child }) {
         accessibilityRole="button"
         onPress={() =>
           confirm(`${child.name} verwijderen?`, 'Alle stapjes, luistertijd en stickers van dit kind worden gewist.', () => {
-            removeChild(child.id);
-            router.back();
+            removeChild(child.id)
+              .then(() => router.back())
+              .catch((e) => notify('Niet verwijderd', errorText(e)));
           })
         }
         className="py-1.5"
@@ -107,6 +111,23 @@ function AddChild() {
   const [name, setName] = useState('');
   const [avatar, setAvatar] = useState<AvatarKey>('konijn');
   const [added, setAdded] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const add = async () => {
+    const trimmed = name.trim();
+    setBusy(true);
+    setError(null);
+    try {
+      await addChild(trimmed, avatar);
+      setAdded(trimmed);
+      setName('');
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
 
   return (
     <Card title="Kind toevoegen">
@@ -116,24 +137,20 @@ function AddChild() {
         onChangeText={(v) => {
           setName(v);
           setAdded(null);
+          setError(null);
         }}
         placeholder="Bijvoorbeeld Daan"
       />
       <AvatarChoice value={avatar} onChange={setAvatar} />
-      <PillButton
-        label="Toevoegen"
-        height={50}
-        size={17}
-        disabled={!name.trim()}
-        onPress={() => {
-          addChild(name.trim(), avatar);
-          setAdded(name.trim());
-          setName('');
-        }}
-      />
+      <PillButton label={busy ? 'Bezig met toevoegen…' : 'Toevoegen'} height={50} size={17} disabled={!name.trim() || busy} onPress={add} />
       {added && (
         <T size={13} color={plank.accent}>
           {added} is toegevoegd en staat nu bij 'Wie gaat er lopen?'.
+        </T>
+      )}
+      {error && (
+        <T size={13} color="#B3261E" accessibilityRole="alert">
+          {error}
         </T>
       )}
     </Card>

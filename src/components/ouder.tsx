@@ -12,6 +12,16 @@ import { PIN_LENGTH, PinDots, PinPad } from './PinPad';
 import { RoundButton, SettingLink, T } from './plank';
 import { Avatar, CircleButton } from './ui';
 
+/** Melding met alleen een OK-knop, bijvoorbeeld als opslaan niet lukt. */
+export function notify(title: string, message: string) {
+  if (Platform.OS === 'web') {
+    // eslint-disable-next-line no-alert
+    window.alert(`${title}\n\n${message}`);
+    return;
+  }
+  Alert.alert(title, message);
+}
+
 export function confirm(title: string, message: string, onYes: () => void) {
   if (Platform.OS === 'web') {
     // eslint-disable-next-line no-alert

@@ -1,10 +1,12 @@
-import * as Crypto from 'expo-crypto';
 import type { Href } from 'expo-router';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { AppState as RNAppState } from 'react-native';
 import type { AvatarKey } from '@/data/images';
 import { stories, Story } from '@/data/stories';
-import { Account, createAccount, currentAccount, removeAccount, signIn, signOut } from './accounts';
-import { clearState, deletePin, getPin, loadState, saveState, setPin } from './storage';
+import { Account, createAccount, currentAccount, onSignedOut, removeAccount, signIn, signOut } from './accounts';
+import { createChild, deleteChild } from './database';
+import { clearCache, deletePin, getPin, loadCache, setPin } from './storage';
+import { Sync } from './sync';
 
 export type ChildSettings = {
   dailyGoal: number;
@@ -91,9 +93,12 @@ type Ctx = {
   register: (input: { email: string; password: string; parentName: string; pin: string; childName: string; avatar: AvatarKey }) => Promise<void>;
   login: (email: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
+  /** Verwijdert het account uit de database. Log daarna uit met logout. */
   deleteAccount: () => Promise<void>;
-  addChild: (name: string, avatar: AvatarKey) => void;
-  removeChild: (id: string) => void;
+  /** Maakt het kind aan in de database; daarvoor is internet nodig. */
+  addChild: (name: string, avatar: AvatarKey) => Promise<void>;
+  /** Verwijdert het kind uit de database; daarvoor is internet nodig. */
+  removeChild: (id: string) => Promise<void>;
   updateProfile: (id: string, patch: { name?: string; avatar?: AvatarKey }) => void;
   updateSettings: (id: string, patch: Partial<ChildSettings>) => void;
   addSteps: (id: string, steps: number) => void;
@@ -108,9 +113,9 @@ type Ctx = {
 
 const AppContext = createContext<Ctx | null>(null);
 
-function makeChild(name: string, avatar: AvatarKey): Child {
+function makeChild(id: string, name: string, avatar: AvatarKey): Child {
   return {
-    id: Crypto.randomUUID(),
+    id,
     name,
     avatar,
     settings: { ...defaultSettings },
@@ -130,21 +135,49 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   const [ready, setReady] = useState(false);
   const [hasPin, setHasPin] = useState(false);
   const [parentUnlocked, setParentUnlocked] = useState(false);
-  // Van welk account de gegevens in `state` zijn; alleen die worden bewaard.
-  const loadedFor = useRef<string | null>(null);
+  // Houdt de gegevens van de ingelogde ouder gelijk met de database.
+  const sync = useRef<Sync | null>(null);
 
-  const open = useCallback(async (acc: Account) => {
-    const saved = await loadState(acc.id);
-    loadedFor.current = acc.id;
-    setState(saved ?? { parentName: acc.parentName, children: [] });
+  /**
+   * Opent de gegevens van een ouder. Staat er een kopie op het toestel, dan is die meteen te zien
+   * en wordt de database op de achtergrond bijgewerkt. Na het inloggen (`fromServer`) of zonder
+   * kopie komen de gegevens eerst uit de database.
+   */
+  const open = useCallback(async (acc: Account, fromServer: boolean) => {
+    const cache = await loadCache(acc.id);
+    const empty: State = { parentName: acc.parentName || null, children: [] };
+    const s = new Sync(acc.id, cache ?? { state: empty, remote: empty });
+    let shown = s.state;
+    if (fromServer || !cache) {
+      try {
+        shown = (await s.refresh()) ?? s.state;
+      } catch (e) {
+        // Na het inloggen moet het lukken; bij het opstarten zonder internet werkt de app verder en probeert het later.
+        if (fromServer) throw e;
+      }
+    }
+    sync.current?.stop();
+    sync.current = s;
+    setState(shown);
     setAccount(acc);
+    return !fromServer && !!cache;
+  }, []);
+
+  /** Haalt op de achtergrond de nieuwste gegevens op, bijvoorbeeld van een ander toestel. */
+  const refresh = useCallback(async () => {
+    const s = sync.current;
+    if (!s) return;
+    const before = s.state;
+    const server = await s.refresh().catch(() => null);
+    if (server && sync.current === s) setState((cur) => (cur === before ? server : cur));
   }, []);
 
   const close = useCallback(async () => {
+    sync.current?.stop();
+    sync.current = null;
     await deletePin();
     setHasPin(false);
     setParentUnlocked(false);
-    loadedFor.current = null;
     setAccount(null);
     setState(emptyState);
   }, []);
@@ -152,19 +185,39 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     (async () => {
       const [acc, pin] = await Promise.all([currentAccount(), getPin()]);
-      if (acc) await open(acc);
       setHasPin(!!pin);
+      if (acc && (await open(acc, false))) refresh();
     })()
       .catch(() => {})
       .finally(() => setReady(true));
-  }, [open]);
+  }, [open, refresh]);
+
+  // Login verlopen of ingetrokken: terug naar het begin. Niet-verstuurde wijzigingen blijven op het toestel bewaard.
+  useEffect(() => onSignedOut(() => void close()), [close]);
+
+  // Naar de achtergrond: meteen versturen. Terug op de voorgrond: de nieuwste gegevens ophalen.
+  useEffect(() => {
+    const sub = RNAppState.addEventListener('change', (status) => {
+      if (status === 'active') refresh();
+      else if (status === 'background') sync.current?.flush();
+    });
+    return () => sub.remove();
+  }, [refresh]);
 
   useEffect(() => {
-    if (account && loadedFor.current === account.id) saveState(account.id, state).catch(() => {});
+    if (account && sync.current?.accountId === account.id) sync.current.update(state);
   }, [account, state]);
 
   const updateChild = useCallback((id: string, fn: (c: Child) => Child) => {
     setState((s) => ({ ...s, children: s.children.map((c) => (c.id === id ? fn(c) : c)) }));
+  }, []);
+
+  const addChild = useCallback(async (name: string, avatar: AvatarKey) => {
+    const id = await createChild(name, avatar);
+    const child = makeChild(id, name, avatar);
+    // In de database staat nu alleen de naam en het figuurtje; de rest gaat met de volgende synchronisatie mee.
+    sync.current?.addedChild({ ...child, activeStoryId: '', seenUnlocks: [] });
+    setState((s) => ({ ...s, children: [...s.children, child] }));
   }, []);
 
   const value = useMemo<Ctx>(
@@ -180,32 +233,54 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
 
       register: async ({ email, password, parentName, pin, childName, avatar }) => {
         const acc = await createAccount(email, password, parentName);
-        await saveState(acc.id, { parentName, children: [makeChild(childName, avatar)] });
+        try {
+          await open(acc, true);
+        } catch (e) {
+          await signOut();
+          throw e;
+        }
         await setPin(pin);
         setHasPin(true);
-        await open(acc);
+        try {
+          await addChild(childName, avatar);
+        } catch (e) {
+          // Het account bestaat al; het kind kan later nog worden toegevoegd via 'Voor ouders'.
+          console.warn('[account] Eerste kind niet toegevoegd', e);
+        }
       },
 
       login: async (email, password) => {
-        await open(await signIn(email, password));
+        const acc = await signIn(email, password);
+        try {
+          await open(acc, true);
+        } catch (e) {
+          await signOut();
+          throw e;
+        }
       },
 
       logout: async () => {
+        const s = sync.current;
+        // Alles wat al in de database staat, hoeft niet op dit toestel te blijven.
+        if (s && (await s.flush())) await clearCache(s.accountId);
         await signOut();
         await close();
       },
 
       deleteAccount: async () => {
-        if (account) {
-          await removeAccount(account.id);
-          await clearState(account.id);
-        }
-        await close();
+        await removeAccount();
+        const s = sync.current;
+        s?.stop();
+        if (s) await clearCache(s.accountId);
       },
 
-      addChild: (name, avatar) => setState((s) => ({ ...s, children: [...s.children, makeChild(name, avatar)] })),
+      addChild,
 
-      removeChild: (id) => setState((s) => ({ ...s, children: s.children.filter((c) => c.id !== id) })),
+      removeChild: async (id) => {
+        await deleteChild(id);
+        sync.current?.removedChild(id);
+        setState((s) => ({ ...s, children: s.children.filter((c) => c.id !== id) }));
+      },
 
       updateProfile: (id, patch) => updateChild(id, (c) => ({ ...c, ...patch })),
 
@@ -265,7 +340,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         setHasPin(true);
       },
     }),
-    [ready, account, hasPin, state, parentUnlocked, open, close, updateChild],
+    [ready, account, hasPin, state, parentUnlocked, open, close, updateChild, addChild],
   );
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;

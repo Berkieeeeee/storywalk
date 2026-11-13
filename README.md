@@ -8,6 +8,7 @@ Gebouwd met Expo SDK 58, Expo Router en TypeScript.
 
 ```bash
 npm install
+cp .env.example .env      # en vul de Supabase-gegevens in, zie Database
 npx expo start
 ```
 
@@ -29,9 +30,29 @@ Na het wijzigen van `babel.config.js`, `metro.config.js` of `tailwind.config.js`
 
 Ouders maken een account met naam, e-mailadres en wachtwoord (`src/app/registreren.tsx`) en loggen in met `src/app/inloggen.tsx`. Na het inloggen kiest de ouder een pincode voor de ouderomgeving (`src/app/pincode.tsx`). Uitloggen en het account verwijderen staan onder Ouderlijk toezicht.
 
-Accounts en gegevens staan voorlopig alleen op het toestel: een account werkt alleen op de telefoon waarop het is gemaakt. Het wachtwoord wordt niet zelf bewaard, alleen een SHA-256-hash met een willekeurige salt.
+Accounts lopen via Supabase Auth (`src/state/accounts.ts`), dus een ouder kan op elke telefoon inloggen. Het wachtwoord bewaart Supabase alleen als hash. De pincode hoort bij het toestel en gaat niet naar de database.
 
-Om later een database te koppelen, vervang je de functies in `src/state/accounts.ts` (registreren, inloggen, uitloggen, verwijderen) en `loadState` en `saveState` in `src/state/storage.ts`. De schermen hoeven daarvoor niet te veranderen.
+## Database
+
+De app gebruikt [Supabase](https://supabase.com). Eenmalig instellen:
+
+1. Zet in `.env` de project-URL en de **publishable key** (Supabase → Project Settings → API Keys). Gebruik nooit de secret key in de app. `.env` staat niet in git; deel de waarden zelf met je team.
+2. Open in Supabase de SQL Editor, plak `supabase/migrations/20261113120000_koppeling_app.sql` en klik Run. Het script houdt de bestaande tabellen, voegt toe wat ontbreekt en zet de beveiliging (Row Level Security) aan. Nog een keer draaien kan geen kwaad.
+3. Start Expo opnieuw (`npx expo start -c`), zodat de waarden uit `.env` worden ingelezen.
+
+| Tabel | Wat erin staat |
+| --- | --- |
+| `account` | ouders en kinderen (`rol` is `ouder` of `kind`). Een ouder hoort via `auth_id` bij een Supabase-gebruiker, een kind heeft geen login |
+| `ouderlijk_toezicht` | welke ouder bij welk kind hoort, met het dagdoel en de soorten opdrachten |
+| `stappen` | stapjes per kind per dag |
+| `luistertijd` | seconden voorgelezen per kind per dag |
+| `audioboek` | de verhalen; `code` is de `id` uit `src/data/stories.ts` |
+| `ontgrendeling` | verhalen waarvoor het kind 'Hoera, een nieuw verhaal!' heeft gezien |
+| `voortgang` | per kind en verhaal het hoofdstuk, de gespaarde stapjes en wanneer de sticker is verdiend |
+
+Een ouder ziet en wijzigt alleen zijn eigen account en de gegevens van zijn eigen kinderen; zonder login is alleen de lijst met audioboeken te zien. Een ouderaccount wordt bij het registreren door de database zelf aangemaakt. Kinderen toevoegen en verwijderen, en een account verwijderen, gaat via de functies `voeg_kind_toe`, `verwijder_kind` en `verwijder_mijn_account`.
+
+**Hoe de app synchroniseert** (`src/state/sync.ts` en `src/state/database.ts`): de app werkt met een kopie op het toestel, zodat lopen en luisteren ook zonder internet doorgaan. Wijzigingen worden een paar seconden verzameld en dan verstuurd; lukt dat niet, dan probeert de app het na een halve minuut opnieuw, en ook als de app naar de achtergrond gaat. Terug op de voorgrond haalt de app de nieuwste gegevens op. Voor een kind toevoegen of verwijderen en voor inloggen is wel internet nodig. Lopen met hetzelfde kind op twee telefoons tegelijk telt niet op: de telefoon die als laatste verstuurt, bepaalt het aantal stapjes van die dag.
 
 ## Styling
 
@@ -46,11 +67,11 @@ De schermen gebruiken NativeWind 4 met Tailwind CSS 3. Gebruik `className`-utili
 
 | Requirement | Waar |
 | --- | --- |
-| Accountsysteem | `src/app/registreren.tsx` en `src/app/inloggen.tsx`: ouder registreert met naam, e-mailadres en wachtwoord en maakt een eerste kindprofiel, en logt daarna in en uit. Accounts staan voorlopig op het toestel (`src/state/accounts.ts`, zie Accounts) |
+| Accountsysteem | `src/app/registreren.tsx` en `src/app/inloggen.tsx`: ouder registreert met naam, e-mailadres en wachtwoord en maakt een eerste kindprofiel, en logt daarna in en uit. Accounts lopen via Supabase Auth (`src/state/accounts.ts`, zie Database) |
 | Ouderlijk toezicht | 'Voor ouders' en de pincode openen de ouderomgeving (`src/app/ouder/(tabs)/`): Vandaag, Verhalen en het ouderoverzicht met stapjes, luistertijd en dagdoel. Daaronder `src/app/ouder/kind.tsx` (profiel, opdrachten, kinderen toevoegen en verwijderen) en `src/app/ouder/toezicht.tsx` (oudercode wijzigen, luistertijd, privacy) |
-| Gebruiksvriendelijke interface | Een eigen kindportaal (`src/app/kind/[id]/(tabs)/`) met grote plaatjes: het avonturenpad en een stickerboek, en een tabbalk met plaatjes in plaats van woorden. Voetjes in plaats van getallen en voorleesknoppen voor kinderen die nog niet lezen |
+| Gebruiksvriendelijke interface | Een eigen kindportaal (`src/app/kind/[id]/(tabs)/`) met grote plaatjes: het avonturenpad, een stickerboek en de schatten (3D-modellen), en een tabbalk met plaatjes in plaats van woorden. Voetjes in plaats van getallen en voorleesknoppen voor kinderen die nog niet lezen |
 | Audioboeken afspelen | `src/app/kind/[id]/luisteren.tsx`: luisterboekspeler met pauze, 15 seconden terug of vooruit en een hoofdstukkenlijst. Voorlezen gaat met `expo-speech` in het Nederlands (`src/hooks/useReader.ts`) |
-| Voortgang bijhouden | `src/state/AppState.tsx`: hoofdstuk per verhaal, stapjes en luistertijd per dag en stickers, per account opgeslagen met AsyncStorage |
+| Voortgang bijhouden | `src/state/AppState.tsx`: hoofdstuk per verhaal, stapjes en luistertijd per dag en stickers, per account opgeslagen in Supabase (`src/state/database.ts`) met een kopie op het toestel |
 | Stappenteller | `src/hooks/useStepCounter.ts` met `Pedometer` uit `expo-sensors` |
 | Audioboeken ontgrendelen | `unlockAt` per verhaal in `src/data/stories.ts`: nieuwe verhalen gaan open na een totaal aantal stapjes, en het kind ziet dan 'Hoera, een nieuw verhaal!' (`src/app/kind/[id]/nieuw-verhaal.tsx`) |
 
@@ -60,12 +81,13 @@ De schermen gebruiken NativeWind 4 met Tailwind CSS 3. Gebruik `className`-utili
 Welkom ── Account maken (naam, kind, pincode, e-mail en wachtwoord) ──> Wie gaat er lopen?
        ── Inloggen ──> pincode kiezen ──> Wie gaat er lopen?
 
-Wie gaat er lopen? ── kind ──> KINDPORTAAL   tabbalk: Avontuur | Stickers
+Wie gaat er lopen? ── kind ──> KINDPORTAAL   tabbalk: Avontuur | Stickers | Schatten
                    ── Voor ouders ──> pincode ──> OUDEROMGEVING   tabbalk: Vandaag | Verhalen | Ouders
 
 Kindportaal
   Avontuur   verhaal kiezen op het pad, Ga lopen ──> Loopmodus ──> Opdracht ──> Goed gedaan! (sticker)
   Stickers   volgende sticker, voetjes van vandaag en het stickerboek
+  Schatten   3D-modellen om rond te draaien
   figuurtje linksboven ──> Wie gaat er lopen?
   genoeg stapjes voor een nieuw verhaal ──> Hoera, een nieuw verhaal!
 
@@ -86,20 +108,23 @@ src/
   app/                 schermen (Expo Router)
     welkom.tsx, registreren.tsx, inloggen.tsx, pincode.tsx
     kind/              kind kiezen
-      [id]/(tabs)/     kindportaal: avonturenpad en stickerboek
+      [id]/(tabs)/     kindportaal: avonturenpad, stickerboek en schatten
       [id]/            loopmodus, opdracht, beloning, nieuw verhaal, luisterboek
     ouder/(tabs)/      ouderomgeving: Vandaag, Verhalen, ouderoverzicht
     ouder/             kindaccount, ouderlijk toezicht
   components/          knoppen, invulvelden, iconen, tabbalk, pincode en ouderonderdelen
   data/                verhalen, illustraties en datums
   hooks/               stappenteller en voorlezen
-  state/               app-status, accounts en opslag op het toestel
+  state/               app-status, accounts, database, synchronisatie en opslag op het toestel
   theme.ts             kleuren en lettertypes
+supabase/migrations/   tabellen, functies en beveiliging van de database
 ```
 
 ## Verhalen toevoegen
 
 Verhalen staan in `src/data/stories.ts`. Elk hoofdstuk heeft een aantal stapjes dat het kind eerst moet lopen, een tekst die wordt voorgelezen en eventueel een opdracht (`balans` of `snel`). De speelduur in de speler is een schatting op basis van het aantal woorden, omdat de voorleesstem geen vaste lengte heeft. Wil je echte audioboeken in plaats van de voorleesstem, vervang dan `useReader` door afspelen met `expo-audio`.
+
+Zet een nieuw verhaal ook in de tabel `audioboek`, met de `id` uit `stories.ts` als `code`. Anders wordt de voortgang van dat verhaal niet in de database bewaard (de app meldt dat in de console).
 
 ## Illustraties
 
@@ -107,6 +132,6 @@ De afbeeldingen in `assets/images` en de iconen in `assets/icons` komen uit het 
 
 ## Privacy
 
-Alles blijft op het toestel: van een kind de naam, het figuurtje, de stapjes per dag, de luistertijd en de voortgang, en van de ouder de naam, het e-mailadres en een hash van het wachtwoord. Er gaat niets naar een server. Een ouder kan het account met alle gegevens zelf verwijderen onder Ouderlijk toezicht.
+StoryWalk bewaart van een kind de naam, het figuurtje, de stapjes per dag, de luistertijd en de voortgang, en van de ouder de naam, het e-mailadres en een hash van het wachtwoord. Die gegevens staan in Supabase, afgeschermd met Row Level Security, en als kopie op het toestel. Een ouder kan het account met alle gegevens zelf verwijderen onder Ouderlijk toezicht; dan verdwijnen ook de kinderen en de login uit de database. Bij uitloggen wordt de kopie op het toestel gewist zodra alles is verstuurd.
 
 De pincode staat alleen op het toestel, in de beveiligde opslag van de telefoon (`expo-secure-store`). In de browser valt die terug op gewone opslag, alleen bedoeld om te testen.

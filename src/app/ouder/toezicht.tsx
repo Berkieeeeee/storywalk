@@ -2,11 +2,12 @@ import { router } from 'expo-router';
 import React, { useState } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { confirm, ParentGate, ParentHeader } from '@/components/ouder';
+import { confirm, notify, ParentGate, ParentHeader } from '@/components/ouder';
 import { PIN_LENGTH, PinDots, PinPad } from '@/components/PinPad';
 import { PillButton, T } from '@/components/plank';
 import { Avatar } from '@/components/ui';
 import { listenTime } from '@/data/stories';
+import { AccountError } from '@/state/accounts';
 import { Child, todayKey, useApp } from '@/state/AppState';
 import { plank } from '@/theme';
 
@@ -20,8 +21,13 @@ export default function Toezicht() {
     then();
   };
 
+  // Eerst uit de database; lukt dat niet (bijvoorbeeld geen internet), dan blijft alles zoals het was.
   const onDelete = () =>
-    confirm('Account verwijderen?', 'Je account en alle kinderen, stapjes, luistertijd en stickers worden van deze telefoon verwijderd.', () => leave(deleteAccount));
+    confirm('Account verwijderen?', 'Je account en alle kinderen, stapjes, luistertijd en stickers worden definitief verwijderd.', () => {
+      deleteAccount()
+        .then(() => leave(logout))
+        .catch((e) => notify('Niet verwijderd', e instanceof AccountError ? e.message : 'Er ging iets mis. Probeer het opnieuw.'));
+    });
 
   if (!parentUnlocked) {
     return (
@@ -47,9 +53,9 @@ export default function Toezicht() {
 
         <Card title="Privacy">
           <T size={14}>
-            StoryWalk bewaart alleen de naam, het figuurtje, het aantal stapjes per dag, de luistertijd en hoe ver elk verhaal is. Alles blijft op deze telefoon en
-            wordt nergens naartoe gestuurd. Je wachtwoord wordt niet zelf bewaard, alleen een controlewaarde waaruit het niet terug te halen is. De oudercode staat in de beveiligde
-            opslag van de telefoon.
+            StoryWalk bewaart alleen de naam, het figuurtje, het aantal stapjes per dag, de luistertijd en hoe ver elk verhaal is. Die gegevens staan bij je account in
+            de beveiligde database van StoryWalk, zodat je op een andere telefoon kunt inloggen. Alleen jij kunt ze zien. Je wachtwoord wordt niet zelf bewaard, alleen
+            een controlewaarde waaruit het niet terug te halen is. De oudercode verlaat de telefoon niet en staat in de beveiligde opslag ervan.
           </T>
         </Card>
 
