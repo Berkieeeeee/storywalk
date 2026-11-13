@@ -17,7 +17,8 @@ export type IconName =
   | 'figure'
   | 'plus'
   | 'minus'
-  | 'shield';
+  | 'shield'
+  | 'star';
 
 type Props = { name: IconName; size?: number; color?: string };
 
@@ -145,6 +146,12 @@ export function Icon({ name, size = 24, color = '#3B2A20' }: Props) {
       return (
         <Svg width={size} height={size} viewBox="0 0 24 24">
           <Path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z" {...stroke} strokeWidth={2} />
+        </Svg>
+      );
+    case 'star':
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24">
+          <Path d="m12 2.5 2.9 6 6.6.8-4.9 4.5 1.3 6.5L12 17l-5.9 3.3 1.3-6.5L2.5 9.3l6.6-.8z" fill={color} stroke={color} strokeWidth={1.5} strokeLinejoin="round" />
         </Svg>
       );
   }

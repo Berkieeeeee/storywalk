@@ -4,6 +4,7 @@ import { Alert, Platform, Pressable, ScrollView, View } from 'react-native';
 import { DAYS_SHORT, longDate } from '@/data/datum';
 import { chapterStart, clock, listenTime, stories, storySeconds } from '@/data/stories';
 import { Child, progressFor, todayKey, useApp } from '@/state/AppState';
+import { useParentChild } from '@/state/ChildId';
 import { plank } from '@/theme';
 import { Glyph } from './Glyph';
 import { Icon } from './Icon';
@@ -92,12 +93,101 @@ export function ParentGate({ onBack }: { onBack?: () => void }) {
   );
 }
 
-/** Overzicht voor ouders: stapjes, luistertijd, dagdoel en instellingen per kind. */
-export function ParentDashboard({ initialChildId, onLock }: { initialChildId?: string; onLock: () => void }) {
-  const { state, updateSettings } = useApp();
-  const [selectedId, setSelectedId] = useState(initialChildId);
+/** Kop van de ouder-tabs. Het figuurtje rechts is het kind dat je bekijkt; tik erop om te wisselen. */
+export function ChildHeader({ overline, title, subtitle, size = 30 }: { overline?: string; title: string; subtitle?: string; size?: number }) {
+  const { state } = useApp();
+  const { child, setChildId } = useParentChild();
   const [picking, setPicking] = useState(false);
-  const child = state.children.find((c) => c.id === selectedId) ?? state.children[0];
+  const canPick = state.children.length > 1;
+
+  return (
+    <View className="gap-3">
+      <View className="flex-row items-center justify-between gap-3">
+        <View className="flex-1 gap-[3px]">
+          {overline ? <T size={14}>{overline}</T> : null}
+          <T size={size} weight="extra" color={plank.title}>
+            {title}
+          </T>
+          {subtitle ? <T size={14}>{subtitle}</T> : null}
+        </View>
+        {child && (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={canPick ? `${child.name}, ander kind kiezen` : child.name}
+            disabled={!canPick}
+            onPress={() => setPicking((v) => !v)}
+            className="items-center gap-0.5"
+          >
+            <View className="h-[52px] w-[52px] items-center justify-center rounded-full bg-plank-peach">
+              <Avatar avatar={child.avatar} size={46} />
+            </View>
+            <View className="flex-row items-center gap-0.5">
+              <T size={12} weight="extra" color={plank.accent}>
+                {child.name}
+              </T>
+              {canPick && (
+                <View className={picking ? 'rotate-180' : ''}>
+                  <Glyph name="chevron-down-20" size={14} />
+                </View>
+              )}
+            </View>
+          </Pressable>
+        )}
+      </View>
+      {picking && child && (
+        <ChildList
+          current={child.id}
+          onPick={(id) => {
+            setChildId(id);
+            setPicking(false);
+          }}
+        />
+      )}
+    </View>
+  );
+}
+
+/** Melding in de ouderomgeving zolang er geen kind is. */
+export function NoChild() {
+  return (
+    <View className="gap-2 rounded-3xl bg-plank-card p-4">
+      <T size={16} weight="extra" color={plank.title}>
+        Er is nog geen kind
+      </T>
+      <T size={13}>Voeg een kind toe om stapjes en verhalen bij te houden.</T>
+      <SettingLink icon="user-round-21" title="Kind toevoegen" hint="Naam en figuurtje" onPress={() => router.push('/ouder/kind')} />
+    </View>
+  );
+}
+
+/** Lijstje om een ander kind te kiezen, onder de kop van een ouderscherm. */
+export function ChildList({ current, onPick }: { current: string; onPick: (id: string) => void }) {
+  const { state } = useApp();
+  return (
+    <View className="rounded-3xl border border-plank-line bg-plank-cardSoft px-[15px]">
+      {state.children.map((c, i) => (
+        <Pressable
+          key={c.id}
+          accessibilityRole="button"
+          accessibilityLabel={c.name}
+          accessibilityState={{ selected: c.id === current }}
+          onPress={() => onPick(c.id)}
+          className={`flex-row items-center gap-[11px] py-2.5 ${i === 0 ? '' : 'border-t border-plank-line'}`}
+        >
+          <Avatar avatar={c.avatar} size={30} />
+          <T size={15} weight={c.id === current ? 'extra' : 'semi'} color={c.id === current ? plank.title : plank.text}>
+            {c.name}
+          </T>
+        </Pressable>
+      ))}
+    </View>
+  );
+}
+
+/** Overzicht voor ouders: stapjes, luistertijd, dagdoel en instellingen per kind. */
+export function ParentDashboard({ child, onPickChild, onLock }: { child: Child | undefined; onPickChild: (id: string) => void; onLock: () => void }) {
+  const { state, updateSettings } = useApp();
+  const [picking, setPicking] = useState(false);
 
   return (
     <ScrollView contentContainerClassName="gap-4 px-6 pt-3 pb-6">
@@ -137,25 +227,13 @@ export function ParentDashboard({ initialChildId, onLock }: { initialChildId?: s
           </Pressable>
 
           {picking && (
-            <View className="rounded-3xl border border-plank-line bg-plank-cardSoft px-[15px]">
-              {state.children.map((c, i) => (
-                <Pressable
-                  key={c.id}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: c.id === child.id }}
-                  onPress={() => {
-                    setSelectedId(c.id);
-                    setPicking(false);
-                  }}
-                  className={`flex-row items-center gap-[11px] py-2 ${i === 0 ? '' : 'border-t border-plank-line'}`}
-                >
-                  <Avatar avatar={c.avatar} size={30} />
-                  <T size={15} weight={c.id === child.id ? 'extra' : 'semi'} color={c.id === child.id ? plank.title : plank.text}>
-                    {c.name}
-                  </T>
-                </Pressable>
-              ))}
-            </View>
+            <ChildList
+              current={child.id}
+              onPick={(id) => {
+                onPickChild(id);
+                setPicking(false);
+              }}
+            />
           )}
 
           <TodayCards child={child} />

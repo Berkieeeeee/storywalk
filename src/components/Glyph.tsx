@@ -34,6 +34,9 @@ const glyphs = {
 
 export type GlyphName = keyof typeof glyphs;
 
+// Alle icoonbestanden, zodat de app ze bij het opstarten al kan inladen.
+export const glyphSources = Object.values(glyphs).map((g) => g.src);
+
 export function Glyph({ name, size }: { name: GlyphName; size?: number }) {
   const g = glyphs[name];
   const s = size ?? g.size;

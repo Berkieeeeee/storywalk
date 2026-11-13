@@ -1,8 +1,10 @@
+import * as Crypto from 'expo-crypto';
 import type { Href } from 'expo-router';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type { AvatarKey } from '@/data/images';
 import { stories, Story } from '@/data/stories';
-import { clearAll, getPin, loadJSON, saveJSON, setPin } from './storage';
+import { Account, createAccount, currentAccount, removeAccount, signIn, signOut } from './accounts';
+import { clearState, deletePin, getPin, loadState, saveState, setPin } from './storage';
 
 export type ChildSettings = {
   dailyGoal: number;
@@ -35,7 +37,7 @@ export type Child = {
   stickers: string[];
 };
 
-type State = {
+export type State = {
   parentName: string | null;
   children: Child[];
 };
@@ -59,8 +61,8 @@ export function isUnlocked(child: Child, story: Story) {
   return child.totalSteps >= story.unlockAt;
 }
 
-/** Het scherm Vandaag van een kind. De gegenereerde routetypes kennen /kind/[id] niet, omdat de tabs in een groep staan. */
-export function vandaag(childId: string) {
+/** Het kindportaal van een kind. De gegenereerde routetypes kennen /kind/[id] niet, omdat de tabs in een groep staan. */
+export function kindportaal(childId: string) {
   return `/kind/${childId}` as Href;
 }
 
@@ -75,14 +77,21 @@ export function nextLocked(child: Child) {
 }
 
 type Ctx = {
+  /** Ingelogde ouder, gegevens en pincode zijn geladen. */
   ready: boolean;
+  loggedIn: boolean;
+  email: string | null;
+  /** Of er op dit toestel een pincode voor de ouderomgeving is. */
+  hasPin: boolean;
   state: State;
-  hasAccount: boolean;
   getChild: (id: string) => Child | undefined;
   /** Of de ouderomgeving met de pincode is geopend. Wordt niet bewaard. */
   parentUnlocked: boolean;
   setParentUnlocked: (open: boolean) => void;
-  createAccount: (input: { parentName: string; pin: string; childName: string; avatar: AvatarKey }) => Promise<void>;
+  register: (input: { email: string; password: string; parentName: string; pin: string; childName: string; avatar: AvatarKey }) => Promise<void>;
+  login: (email: string, password: string) => Promise<void>;
+  logout: () => Promise<void>;
+  deleteAccount: () => Promise<void>;
   addChild: (name: string, avatar: AvatarKey) => void;
   removeChild: (id: string) => void;
   updateProfile: (id: string, patch: { name?: string; avatar?: AvatarKey }) => void;
@@ -95,25 +104,13 @@ type Ctx = {
   restartStory: (id: string, storyId: string) => void;
   verifyPin: (pin: string) => Promise<boolean>;
   changePin: (pin: string) => Promise<void>;
-  resetEverything: () => Promise<void>;
 };
 
 const AppContext = createContext<Ctx | null>(null);
 
-const newId = () => Math.random().toString(36).slice(2, 10);
-
-// Kinderen die zijn opgeslagen voordat luistertijd en gevierde verhalen bestonden.
-function migrate(c: Child): Child {
-  return {
-    ...c,
-    listened: c.listened ?? {},
-    seenUnlocks: c.seenUnlocks ?? stories.filter((s) => c.totalSteps >= s.unlockAt).map((s) => s.id),
-  };
-}
-
 function makeChild(name: string, avatar: AvatarKey): Child {
   return {
-    id: newId(),
+    id: Crypto.randomUUID(),
     name,
     avatar,
     settings: { ...defaultSettings },
@@ -128,25 +125,43 @@ function makeChild(name: string, avatar: AvatarKey): Child {
 }
 
 export function AppStateProvider({ children }: { children: React.ReactNode }) {
+  const [account, setAccount] = useState<Account | null>(null);
   const [state, setState] = useState<State>(emptyState);
   const [ready, setReady] = useState(false);
+  const [hasPin, setHasPin] = useState(false);
   const [parentUnlocked, setParentUnlocked] = useState(false);
-  const loaded = useRef(false);
+  // Van welk account de gegevens in `state` zijn; alleen die worden bewaard.
+  const loadedFor = useRef<string | null>(null);
 
-  useEffect(() => {
-    loadJSON<State>()
-      .then((saved) => {
-        if (saved) setState({ ...saved, children: saved.children.map(migrate) });
-      })
-      .finally(() => {
-        loaded.current = true;
-        setReady(true);
-      });
+  const open = useCallback(async (acc: Account) => {
+    const saved = await loadState(acc.id);
+    loadedFor.current = acc.id;
+    setState(saved ?? { parentName: acc.parentName, children: [] });
+    setAccount(acc);
+  }, []);
+
+  const close = useCallback(async () => {
+    await deletePin();
+    setHasPin(false);
+    setParentUnlocked(false);
+    loadedFor.current = null;
+    setAccount(null);
+    setState(emptyState);
   }, []);
 
   useEffect(() => {
-    if (loaded.current) saveJSON(state).catch(() => {});
-  }, [state]);
+    (async () => {
+      const [acc, pin] = await Promise.all([currentAccount(), getPin()]);
+      if (acc) await open(acc);
+      setHasPin(!!pin);
+    })()
+      .catch(() => {})
+      .finally(() => setReady(true));
+  }, [open]);
+
+  useEffect(() => {
+    if (account && loadedFor.current === account.id) saveState(account.id, state).catch(() => {});
+  }, [account, state]);
 
   const updateChild = useCallback((id: string, fn: (c: Child) => Child) => {
     setState((s) => ({ ...s, children: s.children.map((c) => (c.id === id ? fn(c) : c)) }));
@@ -155,26 +170,46 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   const value = useMemo<Ctx>(
     () => ({
       ready,
+      loggedIn: !!account,
+      email: account?.email ?? null,
+      hasPin,
       state,
-      hasAccount: !!state.parentName,
       getChild: (id) => state.children.find((c) => c.id === id),
       parentUnlocked,
       setParentUnlocked,
 
-      createAccount: async ({ parentName, pin, childName, avatar }) => {
+      register: async ({ email, password, parentName, pin, childName, avatar }) => {
+        const acc = await createAccount(email, password, parentName);
+        await saveState(acc.id, { parentName, children: [makeChild(childName, avatar)] });
         await setPin(pin);
-        setState({ parentName, children: [makeChild(childName, avatar)] });
+        setHasPin(true);
+        await open(acc);
       },
 
-      addChild: (name, avatar) =>
-        setState((s) => ({ ...s, children: [...s.children, makeChild(name, avatar)] })),
+      login: async (email, password) => {
+        await open(await signIn(email, password));
+      },
+
+      logout: async () => {
+        await signOut();
+        await close();
+      },
+
+      deleteAccount: async () => {
+        if (account) {
+          await removeAccount(account.id);
+          await clearState(account.id);
+        }
+        await close();
+      },
+
+      addChild: (name, avatar) => setState((s) => ({ ...s, children: [...s.children, makeChild(name, avatar)] })),
 
       removeChild: (id) => setState((s) => ({ ...s, children: s.children.filter((c) => c.id !== id) })),
 
       updateProfile: (id, patch) => updateChild(id, (c) => ({ ...c, ...patch })),
 
-      updateSettings: (id, patch) =>
-        updateChild(id, (c) => ({ ...c, settings: { ...c.settings, ...patch } })),
+      updateSettings: (id, patch) => updateChild(id, (c) => ({ ...c, settings: { ...c.settings, ...patch } })),
 
       addSteps: (id, steps) => {
         if (steps <= 0) return;
@@ -225,15 +260,12 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         })),
 
       verifyPin: async (pin) => (await getPin()) === pin,
-      changePin: async (pin) => setPin(pin),
-
-      resetEverything: async () => {
-        await clearAll();
-        setParentUnlocked(false);
-        setState(emptyState);
+      changePin: async (pin) => {
+        await setPin(pin);
+        setHasPin(true);
       },
     }),
-    [ready, state, updateChild, parentUnlocked],
+    [ready, account, hasPin, state, parentUnlocked, open, close, updateChild],
   );
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;

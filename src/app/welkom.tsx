@@ -1,17 +1,14 @@
 import { router } from 'expo-router';
-import React, { useState } from 'react';
+import React from 'react';
 import { ScrollView, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Glyph } from '@/components/Glyph';
 import { Image } from '@/components/NativeWindImage';
 import { PillButton, T } from '@/components/plank';
 import { images } from '@/data/images';
-import { useApp } from '@/state/AppState';
 import { plank } from '@/theme';
 
 export default function Welkom() {
-  const { hasAccount } = useApp();
-  const [noAccount, setNoAccount] = useState(false);
 
   return (
     <SafeAreaView className="flex-1 bg-plank-paper">
@@ -40,17 +37,8 @@ export default function Welkom() {
         </View>
 
         <View className="mt-auto self-stretch gap-3.5">
-          <PillButton label="Account maken" onPress={() => router.push('/ouder/account-maken')} />
-          <PillButton
-            label="Ik heb al een account"
-            variant="secondary"
-            onPress={() => (hasAccount ? router.replace('/kind') : setNoAccount(true))}
-          />
-          {noAccount && (
-            <T size={13} center>
-              Op deze telefoon staat nog geen account. StoryWalk bewaart alles op het toestel zelf, dus maak hier een nieuw account aan.
-            </T>
-          )}
+          <PillButton label="Account maken" onPress={() => router.push('/registreren')} />
+          <PillButton label="Inloggen" variant="secondary" onPress={() => router.push('/inloggen')} />
         </View>
       </ScrollView>
     </SafeAreaView>
