@@ -10,8 +10,9 @@ import { colors } from '@/theme';
 
 const MIN_PASSWORD = 8;
 
-// Stap 1 van een nieuw account. Het kind en de pincode komen daarna, zodra de ouder is ingelogd
-// (zie src/app/index.tsx). Zo gaat er niets verloren als het account maken niet lukt.
+// Stap 1 van een nieuw account. Het kind en de pincode komen daarna, zodra de ouder is ingelogd:
+// src/app/_layout.tsx stuurt dan door naar src/app/index.tsx. Zo gaat er niets verloren als het
+// account maken niet lukt.
 export default function Registreren() {
   const { register } = useApp();
   const params = useLocalSearchParams<{ email?: string }>();
@@ -39,8 +40,6 @@ export default function Registreren() {
     setExists(false);
     try {
       await register({ email: email.trim(), password, parentName: parentName.trim() });
-      if (router.canDismiss()) router.dismissAll();
-      router.replace('/');
     } catch (e) {
       const reason = e instanceof AccountError ? e.reason : undefined;
       if (reason === 'bevestigen') setMailSent(true);

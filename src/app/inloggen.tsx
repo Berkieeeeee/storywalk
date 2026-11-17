@@ -7,7 +7,8 @@ import { AccountError } from '@/state/accounts';
 import { useApp } from '@/state/AppState';
 import { colors } from '@/theme';
 
-// Na het inloggen kijkt src/app/index.tsx wat er nog ontbreekt: een kind, of een pincode op dit toestel.
+// Na het inloggen stuurt src/app/_layout.tsx door naar het beginscherm (src/app/index.tsx), dat kijkt
+// wat er nog ontbreekt: een kind, of een pincode op dit toestel.
 export default function Inloggen() {
   const { login } = useApp();
   const params = useLocalSearchParams<{ email?: string }>();
@@ -25,8 +26,6 @@ export default function Inloggen() {
     setError(null);
     try {
       await login(email.trim(), password);
-      if (router.canDismiss()) router.dismissAll();
-      router.replace('/');
     } catch (e) {
       setError(e instanceof AccountError ? e.message : 'Er ging iets mis. Probeer het opnieuw.');
       setBusy(false);

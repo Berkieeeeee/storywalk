@@ -5,7 +5,7 @@ import type { AvatarKey } from '@/data/images';
 import { stories, Story } from '@/data/stories';
 import { Account, checkPassword, createAccount, currentAccount, onSignedOut, removeAccount, signIn, signOut } from './accounts';
 import { createChild, deleteChild } from './database';
-import { clearCache, deletePin, getPin, loadCache, setPin } from './storage';
+import { clearCache, deletePin, getPin, loadCache, loadPinLock, NO_PIN_LOCK, PinLock, savePinLock, setPin } from './storage';
 import { Sync } from './sync';
 
 export type ChildSettings = {
@@ -78,6 +78,15 @@ export function nextLocked(child: Child) {
   return stories.filter((s) => !isUnlocked(child, s)).sort((a, b) => a.unlockAt - b.unlockAt)[0];
 }
 
+/** Na elke 5 foute pincodes achter elkaar moet je wachten: 30 seconden, dan steeds twee keer zo lang, tot 15 minuten. */
+const PIN_TRIES = 5;
+function afterWrongPin(lock: PinLock): PinLock {
+  const fails = lock.fails + 1;
+  if (fails % PIN_TRIES !== 0) return { fails, until: 0 };
+  const wait = Math.min(30_000 * 2 ** (fails / PIN_TRIES - 1), 15 * 60_000);
+  return { fails, until: Date.now() + wait };
+}
+
 type Ctx = {
   /** Ingelogde ouder, gegevens en pincode zijn geladen. */
   ready: boolean;
@@ -89,9 +98,14 @@ type Ctx = {
   justRegistered: boolean;
   state: State;
   getChild: (id: string) => Child | undefined;
-  /** Of de ouderomgeving met de pincode is geopend. Wordt niet bewaard. */
+  /**
+   * Of de ouderomgeving met de pincode is geopend. Wordt niet bewaard, en gaat weer op slot zodra je
+   * de ouderomgeving verlaat (src/app/_layout.tsx) of de app naar de achtergrond gaat.
+   */
   parentUnlocked: boolean;
   setParentUnlocked: (open: boolean) => void;
+  /** Tot wanneer (Date.now()) de pincode niet ingevuld mag worden, na te veel foute pogingen. */
+  pinLockedUntil: number;
   /** Maakt het account en logt in. Het kind en de pincode komen daarna (zie src/app/index.tsx). */
   register: (input: { email: string; password: string; parentName: string }) => Promise<void>;
   login: (email: string, password: string) => Promise<void>;
@@ -112,6 +126,7 @@ type Ctx = {
   setActiveStory: (id: string, storyId: string) => void;
   completeChapter: (id: string) => void;
   restartStory: (id: string, storyId: string) => void;
+  /** Of dit de pincode is. Telt foute pogingen; tijdens de wachttijd is het antwoord altijd nee. */
   verifyPin: (pin: string) => Promise<boolean>;
   changePin: (pin: string) => Promise<void>;
 };
@@ -141,16 +156,29 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   const [hasPin, setHasPin] = useState(false);
   const [justRegistered, setJustRegistered] = useState(false);
   const [parentUnlocked, setParentUnlocked] = useState(false);
+  const [pinLock, setPinLock] = useState<PinLock>(NO_PIN_LOCK);
+  // Dezelfde waarde, maar altijd de nieuwste, ook als er snel achter elkaar wordt geprobeerd.
+  const pinLockRef = useRef<PinLock>(NO_PIN_LOCK);
   // Houdt de gegevens van de ingelogde ouder gelijk met de database.
   const sync = useRef<Sync | null>(null);
+
+  const updatePinLock = useCallback((accountId: string, lock: PinLock) => {
+    pinLockRef.current = lock;
+    setPinLock(lock);
+    savePinLock(accountId, lock).catch(() => {});
+  }, []);
 
   /**
    * Opent de gegevens van een ouder. Staat er een kopie op het toestel, dan is die meteen te zien
    * en wordt de database op de achtergrond bijgewerkt. Na het inloggen (`fromServer`) of zonder
-   * kopie komen de gegevens eerst uit de database.
+   * kopie komen de gegevens eerst uit de database. `registered`: het account is zojuist gemaakt.
    */
-  const open = useCallback(async (acc: Account, fromServer: boolean) => {
-    const [cache, pin] = await Promise.all([loadCache(acc.id), getPin(acc.id).catch(() => null)]);
+  const open = useCallback(async (acc: Account, fromServer: boolean, registered = false) => {
+    const [cache, pin, lock] = await Promise.all([
+      loadCache(acc.id),
+      getPin(acc.id).catch(() => null),
+      loadPinLock(acc.id).catch(() => NO_PIN_LOCK),
+    ]);
     const empty: State = { parentName: acc.parentName || null, children: [] };
     const s = new Sync(acc.id, cache ?? { state: empty, remote: empty });
     let shown = s.state;
@@ -164,9 +192,12 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     }
     sync.current?.stop();
     sync.current = s;
+    pinLockRef.current = lock;
+    setPinLock(lock);
     setState(shown);
     setHasPin(!!pin);
-    setJustRegistered(false);
+    setJustRegistered(registered);
+    setParentUnlocked(false);
     setAccount(acc);
     return !fromServer && !!cache;
   }, []);
@@ -183,6 +214,8 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   const close = useCallback(() => {
     sync.current?.stop();
     sync.current = null;
+    pinLockRef.current = NO_PIN_LOCK;
+    setPinLock(NO_PIN_LOCK);
     setHasPin(false);
     setJustRegistered(false);
     setParentUnlocked(false);
@@ -202,11 +235,15 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   // Login verlopen of ingetrokken: terug naar het begin. Niet-verstuurde wijzigingen en de pincode blijven op het toestel bewaard.
   useEffect(() => onSignedOut(close), [close]);
 
-  // Naar de achtergrond: meteen versturen. Terug op de voorgrond: de nieuwste gegevens ophalen.
+  // Naar de achtergrond: meteen versturen en de ouderomgeving op slot, want wie de telefoon daarna
+  // oppakt is misschien het kind. Terug op de voorgrond: de nieuwste gegevens ophalen.
   useEffect(() => {
     const sub = RNAppState.addEventListener('change', (status) => {
       if (status === 'active') refresh();
-      else if (status === 'background') sync.current?.flush();
+      else if (status === 'background') {
+        sync.current?.flush();
+        setParentUnlocked(false);
+      }
     });
     return () => sub.remove();
   }, [refresh]);
@@ -238,17 +275,17 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       getChild: (id) => state.children.find((c) => c.id === id),
       parentUnlocked,
       setParentUnlocked,
+      pinLockedUntil: pinLock.until,
 
       register: async ({ email, password, parentName }) => {
         const acc = await createAccount(email, password, parentName);
         try {
-          await open(acc, true);
+          await open(acc, true, true);
         } catch (e) {
           // De login bestaat nu wel. Bij een nieuwe poging met hetzelfde wachtwoord gaat createAccount daarmee verder.
           await signOut();
           throw e;
         }
-        setJustRegistered(true);
       },
 
       login: async (email, password) => {
@@ -267,6 +304,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
           // Alles wat al in de database staat, hoeft niet op dit toestel te blijven.
           if (await s.flush()) await clearCache(s.accountId);
           await deletePin(s.accountId).catch(() => {});
+          await savePinLock(s.accountId, NO_PIN_LOCK).catch(() => {});
         }
         await signOut();
         close();
@@ -341,14 +379,23 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
           progress: { ...c.progress, [storyId]: { chapter: 0, bank: 0, done: false } },
         })),
 
-      verifyPin: async (pin) => !!account && (await getPin(account.id)) === pin,
+      verifyPin: async (pin) => {
+        if (!account || Date.now() < pinLockRef.current.until) return false;
+        const ok = (await getPin(account.id).catch(() => null)) === pin;
+        if (ok) {
+          if (pinLockRef.current.fails > 0) updatePinLock(account.id, NO_PIN_LOCK);
+        } else updatePinLock(account.id, afterWrongPin(pinLockRef.current));
+        return ok;
+      },
       changePin: async (pin) => {
         if (!account) return;
         await setPin(account.id, pin);
+        // Een nieuwe pincode kiezen kan alleen met de oude pincode of het wachtwoord; de wachttijd vervalt.
+        updatePinLock(account.id, NO_PIN_LOCK);
         setHasPin(true);
       },
     }),
-    [ready, account, hasPin, justRegistered, state, parentUnlocked, open, close, updateChild, addChild],
+    [ready, account, hasPin, justRegistered, state, parentUnlocked, pinLock, open, close, updateChild, addChild, updatePinLock],
   );
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;

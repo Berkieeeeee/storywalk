@@ -13,11 +13,12 @@ import { colors } from '@/theme';
 
 export default function Beloning() {
   const { id, story: storyId } = useLocalSearchParams<{ id: string; story: string }>();
-  const { getChild, parentUnlocked } = useApp();
+  const { getChild } = useApp();
   const { read } = useReader();
   const child = getChild(id);
-  // Een ouder kan een verhaal afmaken vanuit de luisterboekspeler; ga dan terug naar de ouderomgeving.
-  const verder = () => router.dismissTo(parentUnlocked ? '/ouder' : kindportaal(id));
+  // Naar het kindportaal, ook als een ouder het verhaal vanuit de ouderomgeving startte: die is
+  // bij het starten op slot gegaan (zie src/app/_layout.tsx).
+  const verder = () => router.dismissTo(kindportaal(id));
   const story = stories.find((s) => s.id === storyId);
 
   useEffect(() => {

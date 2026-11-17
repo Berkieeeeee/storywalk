@@ -2,9 +2,9 @@ import '../../global.css';
 import { Fredoka_600SemiBold, Fredoka_700Bold, useFonts } from '@expo-google-fonts/fredoka';
 import { Nunito_500Medium, Nunito_600SemiBold, Nunito_700Bold, Nunito_800ExtraBold, Nunito_900Black } from '@expo-google-fonts/nunito';
 import { useAssets } from 'expo-asset';
-import { router, Stack, useSegments } from 'expo-router';
+import { Stack, useSegments, useSitemap } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import React, { useEffect } from 'react';
+import React, { useEffect, useMemo } from 'react';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { glyphSources } from '@/components/Glyph';
 import { Loading } from '@/components/ui';
@@ -12,10 +12,27 @@ import { images } from '@/data/images';
 import { AppStateProvider, useApp } from '@/state/AppState';
 import { colors } from '@/theme';
 
-// Schermen die je zonder account mag zien. De rest vraagt om een ingelogde ouder.
-const OPEN = ['welkom', 'inloggen', 'registreren'];
-// Schermen waarop een ingelogde ouder afmaakt wat nog ontbreekt: een kind en een pincode.
+// Wie welk scherm mag zien. Elk scherm dat hier niet staat, vraagt om een ingelogde ouder met
+// een pincode op dit toestel; ook schermen die later worden toegevoegd. Zonder toegang toont
+// Expo Router het scherm niet, maar stuurt door naar het beginscherm (src/app/index.tsx), dat
+// bepaalt waar je wel heen mag. Zo komt ook wie inlogt, uitlogt of wiens login verloopt
+// vanzelf op de goede plek.
+
+// Altijd bereikbaar: het beginscherm, en een onbekend adres (dat stuurt door naar het beginscherm).
+const ALWAYS = ['index', '+not-found'];
+// Alleen zonder account.
+const PUBLIC = ['welkom', 'inloggen', 'registreren'];
+// Ingelogd, ook als het kind of de pincode nog ontbreekt: daar maakt de ouder dat af.
 const SETUP = ['eerste-kind', 'pincode'];
+// De ouderomgeving. Zodra je die verlaat, gaat hij op slot.
+const PARENT_AREA = ['ouder', 'pincode-vergeten'];
+
+/** De naam van een scherm zoals Stack die kent, uit het pad van het bestand: './kind/[id]/(tabs)/_layout.tsx' wordt 'kind/[id]/(tabs)'. */
+const routeName = (contextKey: string) =>
+  contextKey
+    .replace(/^\.\//, '')
+    .replace(/\.[jt]sx?$/, '')
+    .replace(/\/?_layout$/, '');
 
 // Iconen en illustraties die vooraf ingeladen worden, zodat ze niet pas later verschijnen.
 const PRELOAD = [...glyphSources, ...Object.values(images)];
@@ -44,20 +61,47 @@ export default function RootLayout() {
 }
 
 function Navigator() {
-  const { ready, loggedIn, hasPin } = useApp();
+  const { ready, loggedIn, hasPin, setParentUnlocked } = useApp();
   const segments = useSegments();
   const first: string | undefined = segments[0];
+  const sitemap = useSitemap();
 
-  // Uitgelogd, of de sessie is verlopen: terug naar het begin. Ingelogd zonder pincode op dit
-  // toestel: eerst afmaken wat nog ontbreekt; dat regelt het beginscherm (src/app/index.tsx).
+  // Alle schermen die niet open zijn: die vragen om een ingelogde ouder met een pincode.
+  const protectedRoutes = useMemo(() => {
+    const listed = new Set([...ALWAYS, ...PUBLIC, ...SETUP]);
+    const names = (sitemap?.children ?? []).map((c) => routeName(c.contextKey));
+    return [...new Set(names)].filter((name) => !listed.has(name));
+  }, [sitemap]);
+
+  // Wie de ouderomgeving verlaat, bijvoorbeeld om een verhaal te starten of naar het kindportaal
+  // te gaan, moet de volgende keer opnieuw de pincode invullen. Zo komt een kind met 'terug'
+  // niet in de ouderomgeving.
+  const inParentArea = first !== undefined && PARENT_AREA.includes(first);
   useEffect(() => {
-    if (!ready || first === undefined || OPEN.includes(first)) return;
-    const target = !loggedIn ? '/welkom' : !hasPin && !SETUP.includes(first) ? '/' : null;
-    if (!target) return;
-    if (router.canDismiss()) router.dismissAll();
-    router.replace(target);
-  }, [ready, loggedIn, hasPin, first]);
+    if (!inParentArea) setParentUnlocked(false);
+  }, [inParentArea, setParentUnlocked]);
 
-  if (!ready) return <Loading />;
-  return <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.cream } }} />;
+  // Zonder de lijst met schermen kan niet worden bepaald wat afgeschermd is; dan niets tonen.
+  if (!ready || !sitemap) return <Loading />;
+  return (
+    <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.cream } }}>
+      <Stack.Screen name="index" />
+      <Stack.Screen name="+not-found" />
+      <Stack.Protected guard={!loggedIn} redirectTo="/">
+        {PUBLIC.map((name) => (
+          <Stack.Screen key={name} name={name} />
+        ))}
+      </Stack.Protected>
+      <Stack.Protected guard={loggedIn} redirectTo="/">
+        {SETUP.map((name) => (
+          <Stack.Screen key={name} name={name} />
+        ))}
+        <Stack.Protected guard={hasPin} redirectTo="/">
+          {protectedRoutes.map((name) => (
+            <Stack.Screen key={name} name={name} />
+          ))}
+        </Stack.Protected>
+      </Stack.Protected>
+    </Stack>
+  );
 }

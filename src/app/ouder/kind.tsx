@@ -24,7 +24,7 @@ export default function Kindaccount() {
         <ParentGate onBack={() => router.back()} />
       ) : (
         <ScrollView contentContainerClassName="gap-4 px-6 pt-3 pb-7" keyboardShouldPersistTaps="handled">
-          <ParentHeader title="Kindaccount" subtitle={child ? `${child.name} · profiel en stapmeter` : 'Een kind toevoegen'} />
+          <ParentHeader title="Kindaccount" subtitle={child ? `${child.name} · profiel, opdrachten en verwijderen` : 'Een kind toevoegen'} />
           {child && <ChildSettings key={child.id} child={child} />}
           <AddChild />
         </ScrollView>
@@ -34,7 +34,7 @@ export default function Kindaccount() {
 }
 
 function ChildSettings({ child }: { child: Child }) {
-  const { updateProfile, updateSettings, removeChild } = useApp();
+  const { updateProfile, updateSettings } = useApp();
   const [name, setName] = useState(child.name);
 
   const saveName = () => {
@@ -87,22 +87,40 @@ function ChildSettings({ child }: { child: Child }) {
         </T>
       </Card>
 
-      <Pressable
-        accessibilityRole="button"
-        onPress={() =>
-          confirm(`${child.name} verwijderen?`, 'Alle stapjes, luistertijd en stickers van dit kind worden gewist.', () => {
-            removeChild(child.id)
-              .then(() => router.back())
-              .catch((e) => notify('Niet verwijderd', errorText(e)));
-          })
-        }
-        className="py-1.5"
-      >
-        <T size={15} weight="extra" color="#B3261E">
-          Gegevens van {child.name} verwijderen
-        </T>
-      </Pressable>
+      <RemoveChild child={child} />
     </>
+  );
+}
+
+// Haalt het kind uit de database, dus daarvoor is internet nodig. Lukt het niet, dan blijft alles staan.
+function RemoveChild({ child }: { child: Child }) {
+  const { removeChild } = useApp();
+  const [busy, setBusy] = useState(false);
+  const warning = `${child.name} verdwijnt uit je account, met alle stapjes, luistertijd en stickers. Dit kan niet ongedaan worden gemaakt.`;
+
+  const remove = () =>
+    confirm(
+      `${child.name} verwijderen?`,
+      warning,
+      async () => {
+        setBusy(true);
+        try {
+          await removeChild(child.id);
+          if (router.canGoBack()) router.back();
+          else router.replace('/ouder/overzicht');
+        } catch (e) {
+          setBusy(false);
+          notify('Niet verwijderd', errorText(e));
+        }
+      },
+      'Verwijderen',
+    );
+
+  return (
+    <Card title="Kind verwijderen">
+      <T size={14}>{warning}</T>
+      <PillButton label={busy ? 'Bezig met verwijderen…' : `${child.name} verwijderen`} variant="danger" height={46} size={16} onPress={remove} disabled={busy} />
+    </Card>
   );
 }
 

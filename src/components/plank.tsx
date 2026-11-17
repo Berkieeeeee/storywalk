@@ -61,23 +61,24 @@ export function PillButton({
   label: string;
   onPress: () => void;
   icon?: GlyphName;
-  variant?: 'primary' | 'secondary';
+  /** `danger`: rood, voor iets wat niet ongedaan kan worden gemaakt, zoals verwijderen. */
+  variant?: 'primary' | 'secondary' | 'danger';
   height?: number;
   size?: number;
   className?: string;
   disabled?: boolean;
 }) {
-  const primary = variant === 'primary';
+  const bg = { primary: 'bg-plank-accent', secondary: 'bg-plank-card', danger: 'bg-danger' }[variant];
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={label}
       onPress={onPress}
       disabled={disabled}
-      className={`h-[${height}px] flex-row items-center justify-center rounded-full px-[18px] ${icon && height < 50 ? 'gap-2' : 'gap-2.5'} ${primary ? 'bg-plank-accent' : 'bg-plank-card'} active:opacity-[0.85] disabled:opacity-50 ${className}`}
+      className={`h-[${height}px] flex-row items-center justify-center rounded-full px-[18px] ${icon && height < 50 ? 'gap-2' : 'gap-2.5'} ${bg} active:opacity-[0.85] disabled:opacity-50 ${className}`}
     >
       {icon ? <Glyph name={icon} /> : null}
-      <T size={size} weight="extra" color={primary ? '#FFFFFF' : plank.accent} leading={1.2}>
+      <T size={size} weight="extra" color={variant === 'secondary' ? plank.accent : '#FFFFFF'} leading={1.2}>
         {label}
       </T>
     </Pressable>

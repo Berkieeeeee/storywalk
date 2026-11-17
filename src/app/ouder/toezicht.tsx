@@ -2,8 +2,9 @@ import { router } from 'expo-router';
 import React, { useState } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { confirm, notify, ParentGate, ParentHeader } from '@/components/ouder';
-import { PIN_LENGTH, PinDots, PinPad } from '@/components/PinPad';
+import { Field } from '@/components/Field';
+import { ParentGate, ParentHeader } from '@/components/ouder';
+import { PIN_LENGTH, PinDots, PinPad, useWaitSeconds, waitMessage } from '@/components/PinPad';
 import { PillButton, T } from '@/components/plank';
 import { Avatar } from '@/components/ui';
 import { listenTime } from '@/data/stories';
@@ -11,23 +12,10 @@ import { AccountError } from '@/state/accounts';
 import { Child, todayKey, useApp } from '@/state/AppState';
 import { plank } from '@/theme';
 
+// Na het uitloggen of verwijderen stuurt src/app/_layout.tsx terug naar het begin; de schermen
+// van de ouderomgeving zijn dan niet meer te zien.
 export default function Toezicht() {
-  const { state, parentUnlocked, email, logout, deleteAccount } = useApp();
-
-  // Eerst terug naar het begin, anders tonen de schermen eronder even een leeg account.
-  const leave = (then: () => Promise<void>) => {
-    if (router.canDismiss()) router.dismissAll();
-    router.replace('/welkom');
-    then();
-  };
-
-  // Eerst uit de database; lukt dat niet (bijvoorbeeld geen internet), dan blijft alles zoals het was.
-  const onDelete = () =>
-    confirm('Account verwijderen?', 'Je account en alle kinderen, stapjes, luistertijd en stickers worden definitief verwijderd.', () => {
-      deleteAccount()
-        .then(() => leave(logout))
-        .catch((e) => notify('Niet verwijderd', e instanceof AccountError ? e.message : 'Er ging iets mis. Probeer het opnieuw.'));
-    });
+  const { state, parentUnlocked, email, logout } = useApp();
 
   if (!parentUnlocked) {
     return (
@@ -40,7 +28,7 @@ export default function Toezicht() {
   return (
     <SafeAreaView className="flex-1 bg-plank-paper">
       <ScrollView contentContainerClassName="gap-4 px-6 pt-3 pb-7">
-        <ParentHeader title="Ouderlijk toezicht" subtitle="Oudercode, luistertijd en privacy" />
+        <ParentHeader title="Ouderlijk toezicht" subtitle="Oudercode, luistertijd, privacy en je account" />
 
         <ChangePin />
 
@@ -61,32 +49,127 @@ export default function Toezicht() {
 
         <Card title="Account">
           <T size={14}>Ingelogd als {email}</T>
-          <PillButton label="Uitloggen" variant="secondary" height={46} size={16} onPress={() => leave(logout)} className="border border-plank-line" />
+          <PillButton label="Uitloggen" variant="secondary" height={46} size={16} onPress={() => logout()} className="border border-plank-line" />
+          <View className="h-px bg-plank-line" />
+          <DeleteAccount />
         </Card>
-
-        <Pressable accessibilityRole="button" onPress={onDelete} className="py-1.5">
-          <T size={15} weight="extra" color="#B3261E">
-            Account en alle gegevens verwijderen
-          </T>
-        </Pressable>
       </ScrollView>
     </SafeAreaView>
   );
 }
 
-type PinStep = 'idle' | 'new' | 'repeat' | 'saved';
+// Verwijderen kan niet ongedaan worden gemaakt; daarom eerst het wachtwoord van het account,
+// niet alleen de pincode. Eerst uit de database; lukt dat niet (bijvoorbeeld geen internet),
+// dan blijft alles zoals het was.
+function DeleteAccount() {
+  const { checkPassword, deleteAccount, logout } = useApp();
+  const [open, setOpen] = useState(false);
+  const [password, setPassword] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
+  const cancel = () => {
+    setOpen(false);
+    setPassword('');
+    setError(null);
+  };
+
+  const remove = async () => {
+    if (!password || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      if (!(await checkPassword(password))) {
+        setError('Dit wachtwoord klopt niet.');
+        setBusy(false);
+        return;
+      }
+      await deleteAccount();
+      await logout();
+    } catch (e) {
+      setError(e instanceof AccountError ? e.message : 'Er ging iets mis. Probeer het opnieuw.');
+      setBusy(false);
+    }
+  };
+
+  if (!open) {
+    return (
+      <Pressable accessibilityRole="button" onPress={() => setOpen(true)} className="self-start py-1.5">
+        <T size={15} weight="extra" color="#B3261E">
+          Account verwijderen
+        </T>
+      </Pressable>
+    );
+  }
+
+  return (
+    <>
+      <T size={15} weight="extra" color={plank.title}>
+        Account verwijderen
+      </T>
+      <T size={14}>
+        Je account en alle kinderen, stapjes, luistertijd en stickers worden definitief verwijderd. Dit kan niet ongedaan worden gemaakt. Vul ter controle het
+        wachtwoord van je account in.
+      </T>
+      <Field
+        label="Wachtwoord"
+        value={password}
+        onChangeText={setPassword}
+        placeholder="Je wachtwoord"
+        secureTextEntry
+        autoCapitalize="none"
+        autoCorrect={false}
+        autoComplete="current-password"
+        textContentType="password"
+        returnKeyType="go"
+        onSubmitEditing={remove}
+        error={!!error}
+      />
+      {error && (
+        <T size={14} color="#B3261E" accessibilityRole="alert">
+          {error}
+        </T>
+      )}
+      <PillButton label={busy ? 'Bezig met verwijderen…' : 'Definitief verwijderen'} variant="danger" height={46} size={16} onPress={remove} disabled={!password || busy} />
+      <Pressable accessibilityRole="button" onPress={cancel} disabled={busy} className="self-center py-1.5">
+        <T size={15} weight="extra" color={plank.accent}>
+          Annuleren
+        </T>
+      </Pressable>
+    </>
+  );
+}
+
+type PinStep = 'idle' | 'current' | 'new' | 'repeat' | 'saved';
+
+// Een nieuwe oudercode kiezen kan alleen met de huidige, zodat een kind dat de ouderomgeving open
+// aantreft de ouder niet kan buitensluiten.
 function ChangePin() {
-  const { changePin } = useApp();
+  const { changePin, verifyPin, pinLockedUntil } = useApp();
   const [step, setStep] = useState<PinStep>('idle');
   const [first, setFirst] = useState('');
   const [value, setValue] = useState('');
   const [mismatch, setMismatch] = useState(false);
+  const [wrong, setWrong] = useState(false);
+  const wait = useWaitSeconds(pinLockedUntil);
+  const locked = step === 'current' && wait > 0;
 
   const onChange = async (v: string) => {
+    if (locked) return;
     setValue(v);
     setMismatch(false);
+    setWrong(false);
     if (v.length < PIN_LENGTH) return;
+    if (step === 'current') {
+      if (await verifyPin(v)) {
+        setValue('');
+        setStep('new');
+      } else {
+        setWrong(true);
+        setTimeout(() => setValue(''), 600);
+      }
+      return;
+    }
     if (step === 'new') {
       setFirst(v);
       setTimeout(() => {
@@ -114,20 +197,32 @@ function ChangePin() {
       {step === 'idle' || step === 'saved' ? (
         <>
           <T size={14}>{step === 'saved' ? 'De nieuwe oudercode is bewaard.' : 'Met deze vier cijfers open je de ouderomgeving. Kies iets wat je kind niet weet.'}</T>
-          <PillButton label="Oudercode wijzigen" variant="secondary" height={46} size={16} onPress={() => setStep('new')} className="border border-plank-line" />
+          <PillButton label="Oudercode wijzigen" variant="secondary" height={46} size={16} onPress={() => setStep('current')} className="border border-plank-line" />
         </>
       ) : (
         <>
-          <T size={14} color={mismatch ? '#B3261E' : plank.text}>
-            {mismatch ? 'De codes zijn niet hetzelfde. Probeer het opnieuw.' : step === 'new' ? 'Kies een nieuwe oudercode' : 'Herhaal de nieuwe oudercode'}
+          <T size={14} color={mismatch || wrong || locked ? '#B3261E' : plank.text} accessibilityRole={mismatch || wrong || locked ? 'alert' : undefined}>
+            {locked
+              ? waitMessage(wait)
+              : wrong
+                ? 'Die oudercode klopt niet'
+                : mismatch
+                  ? 'De codes zijn niet hetzelfde. Probeer het opnieuw.'
+                  : step === 'current'
+                    ? 'Vul eerst je huidige oudercode in'
+                    : step === 'new'
+                      ? 'Kies een nieuwe oudercode'
+                      : 'Herhaal de nieuwe oudercode'}
           </T>
-          <PinDots length={value.length} error={mismatch} />
+          <PinDots length={value.length} error={mismatch || wrong} />
           <PinPad value={value} onChange={onChange} />
           <Pressable
             accessibilityRole="button"
             onPress={() => {
               setValue('');
               setFirst('');
+              setWrong(false);
+              setMismatch(false);
               setStep('idle');
             }}
             className="self-center py-1.5"

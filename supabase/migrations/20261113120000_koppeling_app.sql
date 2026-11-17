@@ -329,5 +329,52 @@ create policy "ouder beheert voortgang van eigen kinderen" on public.voortgang
   for all to authenticated
   using (public.is_mijn_kind(kind_id)) with check (public.is_mijn_kind(kind_id));
 
+-- 10. Alleen de regels van dit script ---------------------------------------------------------
+-- Regels tellen bij elkaar op: één ruime regel die eerder met de hand is gemaakt (bijvoorbeeld
+-- 'iedereen mag alles lezen') zou alles hierboven tenietdoen. Daarom gaan regels op deze tabellen
+-- die niet uit dit script komen weg. De gegevens zelf blijven staan.
+
+do $$
+declare
+  r record;
+begin
+  for r in
+    select tablename, policyname from pg_policies
+    where schemaname = 'public'
+      and tablename in ('account', 'ouderlijk_toezicht', 'stappen', 'luistertijd', 'audioboek', 'ontgrendeling', 'voortgang')
+      and policyname not in (
+        'iedereen leest audioboeken',
+        'ouder leest eigen account en kinderen',
+        'ouder wijzigt eigen account en kinderen',
+        'ouder leest eigen toezicht',
+        'ouder wijzigt eigen toezicht',
+        'ouder beheert stappen van eigen kinderen',
+        'ouder beheert luistertijd van eigen kinderen',
+        'ouder beheert ontgrendelingen van eigen kinderen',
+        'ouder beheert voortgang van eigen kinderen'
+      )
+  loop
+    execute format('drop policy %I on public.%I', r.policyname, r.tablename);
+  end loop;
+end $$;
+
+-- Elke tabel in public krijgt Row Level Security. Een tabel zonder regels (zoals luistervoortgang,
+-- die de app niet gebruikt) is dan via de API voor niemand te lezen of te wijzigen.
+do $$
+declare
+  r record;
+begin
+  for r in
+    select c.relname from pg_class c join pg_namespace n on n.oid = c.relnamespace
+    where n.nspname = 'public' and c.relkind in ('r', 'p') and not c.relrowsecurity
+  loop
+    execute format('alter table public.%I enable row level security', r.relname);
+  end loop;
+end $$;
+
+-- De hulpfuncties zijn alleen nodig voor ingelogde ouders.
+revoke execute on function public.mijn_account_id() from public, anon;
+revoke execute on function public.is_mijn_kind(integer) from public, anon;
+
 -- Laat de API de nieuwe tabellen en functies meteen zien.
 notify pgrst, 'reload schema';

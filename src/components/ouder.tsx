@@ -8,7 +8,7 @@ import { useParentChild } from '@/state/ChildId';
 import { plank } from '@/theme';
 import { Glyph } from './Glyph';
 import { Icon } from './Icon';
-import { PIN_LENGTH, PinDots, PinPad } from './PinPad';
+import { PIN_LENGTH, PinDots, PinPad, useWaitSeconds, waitMessage } from './PinPad';
 import { RoundButton, SettingLink, T } from './plank';
 import { Avatar, CircleButton } from './ui';
 
@@ -22,7 +22,8 @@ export function notify(title: string, message: string) {
   Alert.alert(title, message);
 }
 
-export function confirm(title: string, message: string, onYes: () => void) {
+/** Vraag om bevestiging; `yes` is de tekst op de knop die doorgaat. */
+export function confirm(title: string, message: string, onYes: () => void, yes = 'Ja') {
   if (Platform.OS === 'web') {
     // eslint-disable-next-line no-alert
     if (window.confirm(`${title}\n\n${message}`)) onYes();
@@ -30,7 +31,7 @@ export function confirm(title: string, message: string, onYes: () => void) {
   }
   Alert.alert(title, message, [
     { text: 'Annuleren', style: 'cancel' },
-    { text: 'Ja', style: 'destructive', onPress: onYes },
+    { text: yes, style: 'destructive', onPress: onYes },
   ]);
 }
 
@@ -51,15 +52,16 @@ export function ParentHeader({ title, subtitle }: { title: string; subtitle?: st
   );
 }
 
-/** Pincode invullen voordat de ouderomgeving opengaat. */
+/**
+ * Pincode invullen voordat de ouderomgeving opengaat. Na te veel foute pogingen volgt een wachttijd;
+ * die telt AppState bij (verifyPin) en blijft staan als je dit scherm verlaat of de app afsluit.
+ */
 export function ParentGate({ onBack }: { onBack?: () => void }) {
-  const { verifyPin, setParentUnlocked } = useApp();
+  const { verifyPin, setParentUnlocked, pinLockedUntil } = useApp();
   const [pin, setPin] = useState('');
   const [error, setError] = useState(false);
-  const [tries, setTries] = useState(0);
-  const [lockedUntil, setLockedUntil] = useState(0);
-
-  const locked = Date.now() < lockedUntil;
+  const wait = useWaitSeconds(pinLockedUntil);
+  const locked = wait > 0;
 
   const onChange = async (v: string) => {
     if (locked) return;
@@ -72,12 +74,6 @@ export function ParentGate({ onBack }: { onBack?: () => void }) {
       return;
     }
     setError(true);
-    const next = tries + 1;
-    setTries(next);
-    if (next >= 5) {
-      setLockedUntil(Date.now() + 30_000);
-      setTries(0);
-    }
     setTimeout(() => setPin(''), 600);
   };
 
@@ -91,8 +87,8 @@ export function ParentGate({ onBack }: { onBack?: () => void }) {
         <T size={26} weight="extra" color={plank.title}>
           Ouderomgeving
         </T>
-        <T size={15} color={error ? '#B3261E' : plank.text} center>
-          {locked ? 'Te vaak geprobeerd. Wacht 30 seconden.' : error ? 'Die pincode klopt niet' : 'Vul je pincode in'}
+        <T size={15} color={error || locked ? '#B3261E' : plank.text} center accessibilityRole={error || locked ? 'alert' : undefined}>
+          {locked ? waitMessage(wait) : error ? 'Die pincode klopt niet' : 'Vul je pincode in'}
         </T>
       </View>
       <PinDots length={pin.length} error={error} />
@@ -141,7 +137,9 @@ export function ChildHeader({ overline, title, subtitle, size = 30 }: { overline
                 {child.name}
               </T>
               {canPick && (
-                <View className={picking ? 'rotate-180' : ''}>
+                // Altijd een rotate-klasse, ook dicht: rotate-180 zet een CSS-variabele, en een View die die
+                // pas na de eerste weergave krijgt, bouwt NativeWind om. In de ontwikkelversie loopt de app daarop vast.
+                <View className={picking ? 'rotate-180' : 'rotate-0'}>
                   <Glyph name="chevron-down-20" size={14} />
                 </View>
               )}
@@ -199,6 +197,8 @@ export function ChildList({ current, onPick }: { current: string; onPick: (id: s
   );
 }
 
+const TOEZICHT_HINT = 'Oudercode, luistertijd, uitloggen en account verwijderen';
+
 /** Overzicht voor ouders: stapjes, luistertijd, dagdoel en instellingen per kind. */
 export function ParentDashboard({ child, onPickChild, onLock }: { child: Child | undefined; onPickChild: (id: string) => void; onLock: () => void }) {
   const { state, updateSettings } = useApp();
@@ -235,7 +235,8 @@ export function ParentDashboard({ child, onPickChild, onLock }: { child: Child |
               <T size={12}>Vandaag, {longDate()}</T>
             </View>
             {state.children.length > 1 && (
-              <View className={picking ? 'rotate-180' : ''}>
+              // Altijd een rotate-klasse, zie ChildHeader.
+              <View className={picking ? 'rotate-180' : 'rotate-0'}>
                 <Glyph name="chevron-down-20" />
               </View>
             )}
@@ -259,11 +260,11 @@ export function ParentDashboard({ child, onPickChild, onLock }: { child: Child |
             <SettingLink
               icon="user-round-21"
               title="Kindaccount beheren"
-              hint={`${child.name} · profiel en stapmeter`}
+              hint={`${child.name} · profiel, opdrachten en verwijderen`}
               onPress={() => router.push({ pathname: '/ouder/kind', params: { id: child.id } })}
             />
             <View className="h-px bg-plank-line" />
-            <SettingLink icon="shield-check-21" title="Ouderlijk toezicht" hint="Oudercode, luistertijd en privacy" onPress={() => router.push('/ouder/toezicht')} />
+            <SettingLink icon="shield-check-21" title="Ouderlijk toezicht" hint={TOEZICHT_HINT} onPress={() => router.push('/ouder/toezicht')} />
           </View>
         </>
       ) : (
@@ -274,7 +275,7 @@ export function ParentDashboard({ child, onPickChild, onLock }: { child: Child |
           <T size={13}>Voeg een kind toe om stapjes en verhalen bij te houden.</T>
           <SettingLink icon="user-round-21" title="Kind toevoegen" hint="Naam en figuurtje" onPress={() => router.push('/ouder/kind')} />
           <View className="h-px bg-plank-line" />
-          <SettingLink icon="shield-check-21" title="Ouderlijk toezicht" hint="Oudercode, luistertijd en privacy" onPress={() => router.push('/ouder/toezicht')} />
+          <SettingLink icon="shield-check-21" title="Ouderlijk toezicht" hint={TOEZICHT_HINT} onPress={() => router.push('/ouder/toezicht')} />
         </View>
       )}
     </ScrollView>

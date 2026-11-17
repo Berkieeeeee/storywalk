@@ -1,10 +1,36 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { colors } from '@/theme';
 import { Icon } from './Icon';
 import { Txt } from './ui';
 
 export const PIN_LENGTH = 4;
+
+/** Hoeveel seconden er nog gewacht moet worden tot `until` (Date.now()); telt elke seconde af. */
+export function useWaitSeconds(until: number) {
+  const [seconds, setSeconds] = useState(() => Math.max(0, Math.ceil((until - Date.now()) / 1000)));
+  useEffect(() => {
+    const left = () => Math.max(0, Math.ceil((until - Date.now()) / 1000));
+    setSeconds(left());
+    if (left() === 0) return;
+    const timer = setInterval(() => {
+      const s = left();
+      setSeconds(s);
+      if (s === 0) clearInterval(timer);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [until]);
+  return seconds;
+}
+
+/** Melding tijdens de wachttijd na te veel foute pincodes. */
+export function waitMessage(seconds: number) {
+  if (seconds > 60) {
+    const minutes = Math.ceil(seconds / 60);
+    return `Te vaak geprobeerd. Probeer het over ${minutes} ${minutes === 1 ? 'minuut' : 'minuten'} opnieuw.`;
+  }
+  return `Te vaak geprobeerd. Probeer het over ${seconds} ${seconds === 1 ? 'seconde' : 'seconden'} opnieuw.`;
+}
 
 /**
  * Een nieuwe pincode kiezen en herhalen. Roept `onDone` aan zodra beide keren hetzelfde is ingevuld.
