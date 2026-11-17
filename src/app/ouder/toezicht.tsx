@@ -16,7 +16,7 @@ export default function Toezicht() {
 
   // Eerst terug naar het begin, anders tonen de schermen eronder even een leeg account.
   const leave = (then: () => Promise<void>) => {
-    router.dismissAll();
+    if (router.canDismiss()) router.dismissAll();
     router.replace('/welkom');
     then();
   };

@@ -1,8 +1,73 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
+import { colors } from '@/theme';
 import { Icon } from './Icon';
+import { Txt } from './ui';
 
 export const PIN_LENGTH = 4;
+
+/**
+ * Een nieuwe pincode kiezen en herhalen. Roept `onDone` aan zodra beide keren hetzelfde is ingevuld.
+ * Vult het scherm: de cijfertoetsen staan onderaan.
+ */
+export function ChoosePin({ onDone }: { onDone: (pin: string) => void | Promise<void> }) {
+  const [first, setFirst] = useState('');
+  const [value, setValue] = useState('');
+  const [mismatch, setMismatch] = useState(false);
+  const repeat = first !== '';
+
+  const restart = () => {
+    setValue('');
+    setFirst('');
+  };
+
+  const onChange = (v: string) => {
+    setValue(v);
+    setMismatch(false);
+    if (v.length < PIN_LENGTH) return;
+    if (!repeat) {
+      setTimeout(() => {
+        setFirst(v);
+        setValue('');
+      }, 150);
+      return;
+    }
+    if (v === first) {
+      void onDone(v);
+      return;
+    }
+    setMismatch(true);
+    setTimeout(restart, 700);
+  };
+
+  return (
+    <>
+      <View className="gap-2">
+        <Txt variant="title">{repeat ? 'Herhaal je pincode' : 'Kies een pincode'}</Txt>
+        <Txt color={mismatch ? '#B3261E' : colors.muted}>
+          {mismatch
+            ? 'De pincodes zijn niet hetzelfde. Probeer het opnieuw.'
+            : 'Met deze vier cijfers kom je op deze telefoon in de ouderomgeving. Kies iets wat je kind niet weet.'}
+        </Txt>
+      </View>
+      <View className="mt-2 gap-3">
+        <PinDots length={value.length} error={mismatch} />
+        {repeat && !mismatch ? (
+          <Pressable accessibilityRole="button" onPress={restart} className="h-10 items-center justify-center self-center px-4">
+            <Txt variant="label" color={colors.clay}>
+              Andere pincode kiezen
+            </Txt>
+          </Pressable>
+        ) : (
+          <View className="h-10" />
+        )}
+      </View>
+      <View className="mt-auto">
+        <PinPad value={value} onChange={onChange} />
+      </View>
+    </>
+  );
+}
 
 export function PinDots({ length, error }: { length: number; error?: boolean }) {
   return (

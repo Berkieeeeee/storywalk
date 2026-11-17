@@ -96,6 +96,11 @@ export function ParentGate({ onBack }: { onBack?: () => void }) {
         </T>
       </View>
       <PinDots length={pin.length} error={error} />
+      <Pressable accessibilityRole="button" onPress={() => router.push('/pincode-vergeten')} className="h-10 items-center justify-center self-center px-4">
+        <T size={15} weight="extra" color={plank.accent}>
+          Pincode vergeten?
+        </T>
+      </Pressable>
       <View className="mt-auto">
         <PinPad value={pin} onChange={onChange} />
       </View>

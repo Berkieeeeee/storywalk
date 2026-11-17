@@ -28,16 +28,18 @@ Na het wijzigen van `babel.config.js`, `metro.config.js` of `tailwind.config.js`
 
 ## Accounts
 
-Ouders maken een account met naam, e-mailadres en wachtwoord (`src/app/registreren.tsx`) en loggen in met `src/app/inloggen.tsx`. Na het inloggen kiest de ouder een pincode voor de ouderomgeving (`src/app/pincode.tsx`). Uitloggen en het account verwijderen staan onder Ouderlijk toezicht.
+Ouders maken een account met naam, e-mailadres en wachtwoord (`src/app/registreren.tsx`) of loggen in (`src/app/inloggen.tsx`). Daarna kijkt het beginscherm (`src/app/index.tsx`) wat er nog ontbreekt en stuurt de ouder daarheen: een eerste kind (`src/app/eerste-kind.tsx`) en een pincode voor de ouderomgeving (`src/app/pincode.tsx`). Stopt de ouder halverwege, dan gaat de app de volgende keer verder waar hij was. Uitloggen en het account verwijderen staan onder Ouderlijk toezicht.
 
-Accounts lopen via Supabase Auth (`src/state/accounts.ts`), dus een ouder kan op elke telefoon inloggen. Het wachtwoord bewaart Supabase alleen als hash. De pincode hoort bij het toestel en gaat niet naar de database.
+Accounts lopen via Supabase Auth (`src/state/accounts.ts`), dus een ouder kan op elke telefoon inloggen. Het wachtwoord bewaart Supabase alleen als hash. Bestaat het e-mailadres al, dan kan de ouder vanaf het registratiescherm door naar inloggen; klopt het wachtwoord, dan gaat de app gewoon verder met dat account.
+
+De pincode hoort bij de ouder op dat toestel en gaat niet naar de database. Op een nieuwe telefoon kiest de ouder er na het inloggen een, en bij uitloggen wordt hij gewist. Wie de pincode vergeet, kiest een nieuwe met het wachtwoord van het account (`src/app/pincode-vergeten.tsx`).
 
 ## Database
 
 De app gebruikt [Supabase](https://supabase.com). Eenmalig instellen:
 
 1. Zet in `.env` de project-URL en de **publishable key** (Supabase → Project Settings → API Keys). Gebruik nooit de secret key in de app. `.env` staat niet in git; deel de waarden zelf met je team.
-2. Open in Supabase de SQL Editor, plak `supabase/migrations/20261113120000_koppeling_app.sql` en klik Run. Het script houdt de bestaande tabellen, voegt toe wat ontbreekt en zet de beveiliging (Row Level Security) aan. Nog een keer draaien kan geen kwaad.
+2. Open in Supabase de SQL Editor, plak `supabase/migrations/20261113120000_koppeling_app.sql` en klik Run. Het script houdt de bestaande tabellen, voegt toe wat ontbreekt en zet de beveiliging (Row Level Security) aan. Wie zich al had geregistreerd, krijgt alsnog een ouderaccount. Nog een keer draaien kan geen kwaad. Zonder dit script kan niemand inloggen; de app meldt dan 'De database van StoryWalk is nog niet ingericht'.
 3. Start Expo opnieuw (`npx expo start -c`), zodat de waarden uit `.env` worden ingelezen.
 
 | Tabel | Wat erin staat |
@@ -67,7 +69,7 @@ De schermen gebruiken NativeWind 4 met Tailwind CSS 3. Gebruik `className`-utili
 
 | Requirement | Waar |
 | --- | --- |
-| Accountsysteem | `src/app/registreren.tsx` en `src/app/inloggen.tsx`: ouder registreert met naam, e-mailadres en wachtwoord en maakt een eerste kindprofiel, en logt daarna in en uit. Accounts lopen via Supabase Auth (`src/state/accounts.ts`, zie Database) |
+| Accountsysteem | `src/app/registreren.tsx` en `src/app/inloggen.tsx`: ouder registreert met naam, e-mailadres en wachtwoord, maakt daarna een eerste kindprofiel (`src/app/eerste-kind.tsx`) en kiest een pincode (`src/app/pincode.tsx`), en logt daarna in en uit. Accounts lopen via Supabase Auth (`src/state/accounts.ts`, zie Database) |
 | Ouderlijk toezicht | 'Voor ouders' en de pincode openen de ouderomgeving (`src/app/ouder/(tabs)/`): Vandaag, Verhalen en het ouderoverzicht met stapjes, luistertijd en dagdoel. Daaronder `src/app/ouder/kind.tsx` (profiel, opdrachten, kinderen toevoegen en verwijderen) en `src/app/ouder/toezicht.tsx` (oudercode wijzigen, luistertijd, privacy) |
 | Gebruiksvriendelijke interface | Een eigen kindportaal (`src/app/kind/[id]/(tabs)/`) met grote plaatjes: het avonturenpad, een stickerboek en de schatten (3D-modellen), en een tabbalk met plaatjes in plaats van woorden. Voetjes in plaats van getallen en voorleesknoppen voor kinderen die nog niet lezen |
 | Audioboeken afspelen | `src/app/kind/[id]/luisteren.tsx`: luisterboekspeler met pauze, 15 seconden terug of vooruit en een hoofdstukkenlijst. Voorlezen gaat met `expo-speech` in het Nederlands (`src/hooks/useReader.ts`) |
@@ -78,11 +80,15 @@ De schermen gebruiken NativeWind 4 met Tailwind CSS 3. Gebruik `className`-utili
 ## Navigatie
 
 ```
-Welkom ── Account maken (naam, kind, pincode, e-mail en wachtwoord) ──> Wie gaat er lopen?
-       ── Inloggen ──> pincode kiezen ──> Wie gaat er lopen?
+Welkom ── Account maken (naam, e-mailadres en wachtwoord) ──┐
+       ── Inloggen ─────────────────────────────────────────┴──> wat ontbreekt er nog?
+                                                                   geen kind ──> eerste kind toevoegen
+                                                                   geen pincode op dit toestel ──> pincode kiezen
+                                                                   niets ──> Wie gaat er lopen?
 
 Wie gaat er lopen? ── kind ──> KINDPORTAAL   tabbalk: Avontuur | Stickers | Schatten
                    ── Voor ouders ──> pincode ──> OUDEROMGEVING   tabbalk: Vandaag | Verhalen | Ouders
+                                      pincode vergeten ──> wachtwoord van het account ──> nieuwe pincode
 
 Kindportaal
   Avontuur   verhaal kiezen op het pad, Ga lopen ──> Loopmodus ──> Opdracht ──> Goed gedaan! (sticker)
@@ -99,14 +105,16 @@ Ouderomgeving
   slotje ──> vergrendelen, terug naar Wie gaat er lopen?
 ```
 
-Wie de ouderomgeving verlaat, moet de volgende keer opnieuw de pincode invullen. Zonder ingelogde ouder stuurt de app elk scherm terug naar Welkom.
+Wie de ouderomgeving verlaat, moet de volgende keer opnieuw de pincode invullen. Zonder ingelogde ouder stuurt de app elk scherm terug naar Welkom, en zonder pincode eerst naar het kiezen daarvan (`src/app/_layout.tsx`).
 
 ## Structuur
 
 ```
 src/
   app/                 schermen (Expo Router)
-    welkom.tsx, registreren.tsx, inloggen.tsx, pincode.tsx
+    index.tsx          beginscherm: stuurt door naar wat er nog ontbreekt
+    welkom.tsx, registreren.tsx, inloggen.tsx
+    eerste-kind.tsx, pincode.tsx, pincode-vergeten.tsx
     kind/              kind kiezen
       [id]/(tabs)/     kindportaal: avonturenpad, stickerboek en schatten
       [id]/            loopmodus, opdracht, beloning, nieuw verhaal, luisterboek

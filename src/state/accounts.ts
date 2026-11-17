@@ -8,10 +8,23 @@ import { supabase } from './supabase';
 /** `id` is de id van de Supabase-gebruiker. */
 export type Account = { id: string; email: string; parentName: string };
 
-/** Fout bij inloggen, registreren of opslaan, met een melding die je aan de ouder kunt laten zien. */
-export class AccountError extends Error {}
+/**
+ * Fout bij inloggen, registreren of opslaan, met een melding die je aan de ouder kunt laten zien.
+ * `reason` zegt wat het scherm ermee kan doen: bij 'bestaat' kan de ouder inloggen, bij 'bevestigen'
+ * moet eerst de link in de mail worden geopend.
+ */
+export class AccountError extends Error {
+  constructor(
+    message: string,
+    readonly reason?: 'bestaat' | 'bevestigen',
+  ) {
+    super(message);
+  }
+}
 
 export const OFFLINE = 'Er is geen verbinding met StoryWalk. Controleer je internet en probeer het opnieuw.';
+const EXISTS = 'Er is al een account met dit e-mailadres. Log in of gebruik een ander adres.';
+const CONFIRM = 'Bevestig eerst je e-mailadres via de link in de mail die je hebt gekregen.';
 
 const LAST_ACCOUNT_KEY = 'storywalk:account';
 
@@ -31,11 +44,11 @@ function explain(error: AuthError): AccountError {
     switch (error.code) {
       case 'user_already_exists':
       case 'email_exists':
-        return new AccountError('Er is al een account met dit e-mailadres. Log in of gebruik een ander adres.');
+        return new AccountError(EXISTS, 'bestaat');
       case 'invalid_credentials':
         return new AccountError('Dit e-mailadres of wachtwoord klopt niet.');
       case 'email_not_confirmed':
-        return new AccountError('Bevestig eerst je e-mailadres via de link in de mail die je hebt gekregen.');
+        return new AccountError(CONFIRM, 'bevestigen');
       case 'weak_password':
         return new AccountError('Dit wachtwoord is te makkelijk te raden. Kies een langer wachtwoord.');
       case 'email_address_invalid':
@@ -45,22 +58,30 @@ function explain(error: AuthError): AccountError {
         return new AccountError('Te veel pogingen achter elkaar. Wacht een paar minuten en probeer het opnieuw.');
     }
   }
+  console.warn(`[account] ${error.code ?? error.name}: ${error.message}`);
   return new AccountError('Er ging iets mis. Probeer het opnieuw.');
 }
 
 export async function createAccount(email: string, password: string, parentName: string): Promise<Account> {
+  const address = email.trim().toLowerCase();
   const { data, error } = await supabase.auth.signUp({
-    email: email.trim().toLowerCase(),
+    email: address,
     password,
     options: { data: { naam: parentName } },
   });
-  if (error) throw explain(error);
-  // Supabase geeft geen fout als het adres al bestaat en e-mailbevestiging aanstaat, maar een gebruiker zonder identiteiten.
-  if (data.user && data.user.identities?.length === 0) {
-    throw new AccountError('Er is al een account met dit e-mailadres. Log in of gebruik een ander adres.');
+  // Bestaat het adres al, dan geeft Supabase een fout of, als e-mailbevestiging aanstaat, een gebruiker zonder identiteiten.
+  const exists = error
+    ? isAuthApiError(error) && (error.code === 'user_already_exists' || error.code === 'email_exists')
+    : data.user?.identities?.length === 0;
+  if (exists) {
+    // Misschien is het account bij een eerdere poging al gemaakt. Klopt het wachtwoord, dan gaat de ouder gewoon verder.
+    const again = await supabase.auth.signInWithPassword({ email: address, password });
+    if (again.data.session) return remember(toAccount(again.data.session.user));
+    throw new AccountError(EXISTS, 'bestaat');
   }
+  if (error) throw explain(error);
   if (!data.session || !data.user) {
-    throw new AccountError('Je account is gemaakt. Bevestig je e-mailadres via de link in de mail en log daarna in.');
+    throw new AccountError('Je account is gemaakt. Bevestig je e-mailadres via de link in de mail en log daarna in.', 'bevestigen');
   }
   return remember(toAccount(data.user));
 }
@@ -69,6 +90,14 @@ export async function signIn(email: string, password: string): Promise<Account> 
   const { data, error } = await supabase.auth.signInWithPassword({ email: email.trim().toLowerCase(), password });
   if (error) throw explain(error);
   return remember(toAccount(data.user));
+}
+
+/** Of dit het wachtwoord van de ouder is. Daarmee kan een vergeten pincode opnieuw worden gekozen. */
+export async function checkPassword(email: string, password: string): Promise<boolean> {
+  const { error } = await supabase.auth.signInWithPassword({ email, password });
+  if (!error) return true;
+  if (isAuthApiError(error) && error.code === 'invalid_credentials') return false;
+  throw explain(error);
 }
 
 /** De ouder die op dit toestel is ingelogd. */

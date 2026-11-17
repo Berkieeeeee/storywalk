@@ -28,8 +28,15 @@ type VoortgangRij = {
   sticker_op: string | null;
 };
 
-function fail(error: { message: string }, melding: string): never {
+// Tabel, kolom of functie bestaat niet: het script in supabase/migrations is nog niet (helemaal) uitgevoerd.
+const NOT_SET_UP = ['42P01', '42703', '42883', 'PGRST202', 'PGRST204', 'PGRST205'];
+
+function fail(error: { message: string; code?: string }, melding: string): never {
   console.warn(`[database] ${error.message}`);
+  if (error.code && NOT_SET_UP.includes(error.code)) {
+    console.warn('[database] De database is nog niet ingericht. Voer supabase/migrations uit in de SQL Editor van Supabase (zie README, Database).');
+    throw new AccountError('De database van StoryWalk is nog niet ingericht. Voer eerst het script in supabase/migrations uit.');
+  }
   const offline = /fetch|network|timeout/i.test(error.message);
   throw new AccountError(offline ? OFFLINE : melding);
 }
@@ -160,7 +167,7 @@ export async function pushChanges(prev: State, next: State): Promise<void> {
   if (prev === next) return;
   const b = await boeken();
   const before = new Map(prev.children.map((c) => [c.id, c]));
-  const writes: PromiseLike<{ error: { message: string } | null }>[] = [];
+  const writes: PromiseLike<{ error: { message: string; code?: string } | null }>[] = [];
 
   for (const c of next.children) {
     const old = before.get(c.id);

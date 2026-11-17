@@ -3,7 +3,7 @@ import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
 import type { State } from './AppState';
 
-const PIN_KEY = 'storywalk.parent.pin';
+const pinKey = (accountId: string) => `storywalk.pin.${accountId}`;
 const cacheKey = (accountId: string) => `storywalk:cache:${accountId}`;
 
 /**
@@ -26,20 +26,21 @@ export async function clearCache(accountId: string) {
   await AsyncStorage.removeItem(cacheKey(accountId));
 }
 
-// De pincode hoort bij dit toestel en staat in de beveiligde opslag van de telefoon (Keychain / Keystore).
+// De pincode hoort bij deze ouder op dit toestel en staat in de beveiligde opslag van de telefoon
+// (Keychain / Keystore). Logt er een andere ouder in, dan kiest die een eigen pincode.
 // SecureStore werkt niet in de browser; daar valt de app terug op gewone opslag,
 // alleen bedoeld om te kunnen testen.
-export async function getPin() {
-  if (Platform.OS === 'web') return AsyncStorage.getItem(PIN_KEY);
-  return SecureStore.getItemAsync(PIN_KEY);
+export async function getPin(accountId: string) {
+  if (Platform.OS === 'web') return AsyncStorage.getItem(pinKey(accountId));
+  return SecureStore.getItemAsync(pinKey(accountId));
 }
 
-export async function setPin(pin: string) {
-  if (Platform.OS === 'web') return AsyncStorage.setItem(PIN_KEY, pin);
-  return SecureStore.setItemAsync(PIN_KEY, pin);
+export async function setPin(accountId: string, pin: string) {
+  if (Platform.OS === 'web') return AsyncStorage.setItem(pinKey(accountId), pin);
+  return SecureStore.setItemAsync(pinKey(accountId), pin);
 }
 
-export async function deletePin() {
-  if (Platform.OS === 'web') return AsyncStorage.removeItem(PIN_KEY);
-  return SecureStore.deleteItemAsync(PIN_KEY);
+export async function deletePin(accountId: string) {
+  if (Platform.OS === 'web') return AsyncStorage.removeItem(pinKey(accountId));
+  return SecureStore.deleteItemAsync(pinKey(accountId));
 }

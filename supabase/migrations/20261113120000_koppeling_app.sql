@@ -76,6 +76,9 @@ create unique index if not exists audioboek_code_uniek on public.audioboek (code
 alter table public.account add column if not exists figuurtje text;
 alter table public.account add column if not exists actief_boek_id integer references public.audioboek (boek_id) on delete set null;
 create unique index if not exists account_auth_id_uniek on public.account (auth_id);
+-- Een kind heeft geen e-mailadres en geen login.
+alter table public.account alter column email drop not null;
+alter table public.account alter column auth_id drop not null;
 
 -- Een ouderaccount verdwijnt mee als de Supabase-gebruiker wordt verwijderd.
 do $$
@@ -171,14 +174,29 @@ begin
     new.id,
     'ouder'
   )
-  on conflict (auth_id) do nothing;
+  on conflict do nothing;
   return new;
 end $$;
 
+-- Staat er al een trigger in de database die bij het registreren een account aanmaakt, dan blijft
+-- die gewoon werken. Postgres voert triggers uit op alfabetische volgorde van hun naam; door de
+-- 'zz' is deze als laatste aan de beurt en doet hij niets als het account er dan al is.
 drop trigger if exists bij_nieuwe_gebruiker on auth.users;
-create trigger bij_nieuwe_gebruiker
+drop trigger if exists zz_bij_nieuwe_gebruiker on auth.users;
+create trigger zz_bij_nieuwe_gebruiker
   after insert on auth.users
   for each row execute function public.maak_ouderaccount();
+
+-- Wie zich al had geregistreerd voordat dit script was uitgevoerd, krijgt alsnog een ouderaccount.
+insert into public.account (naam, email, auth_id, rol)
+select
+  coalesce(nullif(trim(u.raw_user_meta_data ->> 'naam'), ''), split_part(u.email, '@', 1)),
+  u.email,
+  u.id,
+  'ouder'
+from auth.users u
+where not exists (select 1 from public.account a where a.auth_id = u.id)
+on conflict do nothing;
 
 -- 8. Functies die de app aanroept -----------------------------------------------------------
 

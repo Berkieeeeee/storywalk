@@ -3,7 +3,7 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import { AppState as RNAppState } from 'react-native';
 import type { AvatarKey } from '@/data/images';
 import { stories, Story } from '@/data/stories';
-import { Account, createAccount, currentAccount, onSignedOut, removeAccount, signIn, signOut } from './accounts';
+import { Account, checkPassword, createAccount, currentAccount, onSignedOut, removeAccount, signIn, signOut } from './accounts';
 import { createChild, deleteChild } from './database';
 import { clearCache, deletePin, getPin, loadCache, setPin } from './storage';
 import { Sync } from './sync';
@@ -83,16 +83,21 @@ type Ctx = {
   ready: boolean;
   loggedIn: boolean;
   email: string | null;
-  /** Of er op dit toestel een pincode voor de ouderomgeving is. */
+  /** Of deze ouder op dit toestel een pincode voor de ouderomgeving heeft. */
   hasPin: boolean;
+  /** Het account is zojuist gemaakt; de ouder voegt nu een kind toe en kiest een pincode. Wordt niet bewaard. */
+  justRegistered: boolean;
   state: State;
   getChild: (id: string) => Child | undefined;
   /** Of de ouderomgeving met de pincode is geopend. Wordt niet bewaard. */
   parentUnlocked: boolean;
   setParentUnlocked: (open: boolean) => void;
-  register: (input: { email: string; password: string; parentName: string; pin: string; childName: string; avatar: AvatarKey }) => Promise<void>;
+  /** Maakt het account en logt in. Het kind en de pincode komen daarna (zie src/app/index.tsx). */
+  register: (input: { email: string; password: string; parentName: string }) => Promise<void>;
   login: (email: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
+  /** Of dit het wachtwoord van de ingelogde ouder is; daarvoor is internet nodig. */
+  checkPassword: (password: string) => Promise<boolean>;
   /** Verwijdert het account uit de database. Log daarna uit met logout. */
   deleteAccount: () => Promise<void>;
   /** Maakt het kind aan in de database; daarvoor is internet nodig. */
@@ -134,6 +139,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = useState<State>(emptyState);
   const [ready, setReady] = useState(false);
   const [hasPin, setHasPin] = useState(false);
+  const [justRegistered, setJustRegistered] = useState(false);
   const [parentUnlocked, setParentUnlocked] = useState(false);
   // Houdt de gegevens van de ingelogde ouder gelijk met de database.
   const sync = useRef<Sync | null>(null);
@@ -144,7 +150,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
    * kopie komen de gegevens eerst uit de database.
    */
   const open = useCallback(async (acc: Account, fromServer: boolean) => {
-    const cache = await loadCache(acc.id);
+    const [cache, pin] = await Promise.all([loadCache(acc.id), getPin(acc.id).catch(() => null)]);
     const empty: State = { parentName: acc.parentName || null, children: [] };
     const s = new Sync(acc.id, cache ?? { state: empty, remote: empty });
     let shown = s.state;
@@ -159,6 +165,8 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     sync.current?.stop();
     sync.current = s;
     setState(shown);
+    setHasPin(!!pin);
+    setJustRegistered(false);
     setAccount(acc);
     return !fromServer && !!cache;
   }, []);
@@ -172,11 +180,11 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     if (server && sync.current === s) setState((cur) => (cur === before ? server : cur));
   }, []);
 
-  const close = useCallback(async () => {
+  const close = useCallback(() => {
     sync.current?.stop();
     sync.current = null;
-    await deletePin();
     setHasPin(false);
+    setJustRegistered(false);
     setParentUnlocked(false);
     setAccount(null);
     setState(emptyState);
@@ -184,16 +192,15 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     (async () => {
-      const [acc, pin] = await Promise.all([currentAccount(), getPin()]);
-      setHasPin(!!pin);
+      const acc = await currentAccount();
       if (acc && (await open(acc, false))) refresh();
     })()
       .catch(() => {})
       .finally(() => setReady(true));
   }, [open, refresh]);
 
-  // Login verlopen of ingetrokken: terug naar het begin. Niet-verstuurde wijzigingen blijven op het toestel bewaard.
-  useEffect(() => onSignedOut(() => void close()), [close]);
+  // Login verlopen of ingetrokken: terug naar het begin. Niet-verstuurde wijzigingen en de pincode blijven op het toestel bewaard.
+  useEffect(() => onSignedOut(close), [close]);
 
   // Naar de achtergrond: meteen versturen. Terug op de voorgrond: de nieuwste gegevens ophalen.
   useEffect(() => {
@@ -226,27 +233,22 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       loggedIn: !!account,
       email: account?.email ?? null,
       hasPin,
+      justRegistered,
       state,
       getChild: (id) => state.children.find((c) => c.id === id),
       parentUnlocked,
       setParentUnlocked,
 
-      register: async ({ email, password, parentName, pin, childName, avatar }) => {
+      register: async ({ email, password, parentName }) => {
         const acc = await createAccount(email, password, parentName);
         try {
           await open(acc, true);
         } catch (e) {
+          // De login bestaat nu wel. Bij een nieuwe poging met hetzelfde wachtwoord gaat createAccount daarmee verder.
           await signOut();
           throw e;
         }
-        await setPin(pin);
-        setHasPin(true);
-        try {
-          await addChild(childName, avatar);
-        } catch (e) {
-          // Het account bestaat al; het kind kan later nog worden toegevoegd via 'Voor ouders'.
-          console.warn('[account] Eerste kind niet toegevoegd', e);
-        }
+        setJustRegistered(true);
       },
 
       login: async (email, password) => {
@@ -261,11 +263,16 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
 
       logout: async () => {
         const s = sync.current;
-        // Alles wat al in de database staat, hoeft niet op dit toestel te blijven.
-        if (s && (await s.flush())) await clearCache(s.accountId);
+        if (s) {
+          // Alles wat al in de database staat, hoeft niet op dit toestel te blijven.
+          if (await s.flush()) await clearCache(s.accountId);
+          await deletePin(s.accountId).catch(() => {});
+        }
         await signOut();
-        await close();
+        close();
       },
+
+      checkPassword: async (password) => !!account && (await checkPassword(account.email, password)),
 
       deleteAccount: async () => {
         await removeAccount();
@@ -334,13 +341,14 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
           progress: { ...c.progress, [storyId]: { chapter: 0, bank: 0, done: false } },
         })),
 
-      verifyPin: async (pin) => (await getPin()) === pin,
+      verifyPin: async (pin) => !!account && (await getPin(account.id)) === pin,
       changePin: async (pin) => {
-        await setPin(pin);
+        if (!account) return;
+        await setPin(account.id, pin);
         setHasPin(true);
       },
     }),
-    [ready, account, hasPin, state, parentUnlocked, open, close, updateChild, addChild],
+    [ready, account, hasPin, justRegistered, state, parentUnlocked, open, close, updateChild, addChild],
   );
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;

@@ -14,6 +14,8 @@ import { colors } from '@/theme';
 
 // Schermen die je zonder account mag zien. De rest vraagt om een ingelogde ouder.
 const OPEN = ['welkom', 'inloggen', 'registreren'];
+// Schermen waarop een ingelogde ouder afmaakt wat nog ontbreekt: een kind en een pincode.
+const SETUP = ['eerste-kind', 'pincode'];
 
 // Iconen en illustraties die vooraf ingeladen worden, zodat ze niet pas later verschijnen.
 const PRELOAD = [...glyphSources, ...Object.values(images)];
@@ -42,16 +44,19 @@ export default function RootLayout() {
 }
 
 function Navigator() {
-  const { ready, loggedIn } = useApp();
+  const { ready, loggedIn, hasPin } = useApp();
   const segments = useSegments();
   const first: string | undefined = segments[0];
 
-  // Uitgelogd, of de sessie is verlopen: terug naar het begin.
+  // Uitgelogd, of de sessie is verlopen: terug naar het begin. Ingelogd zonder pincode op dit
+  // toestel: eerst afmaken wat nog ontbreekt; dat regelt het beginscherm (src/app/index.tsx).
   useEffect(() => {
-    if (!ready || loggedIn || first === undefined || OPEN.includes(first)) return;
+    if (!ready || first === undefined || OPEN.includes(first)) return;
+    const target = !loggedIn ? '/welkom' : !hasPin && !SETUP.includes(first) ? '/' : null;
+    if (!target) return;
     if (router.canDismiss()) router.dismissAll();
-    router.replace('/welkom');
-  }, [ready, loggedIn, first]);
+    router.replace(target);
+  }, [ready, loggedIn, hasPin, first]);
 
   if (!ready) return <Loading />;
   return <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.cream } }} />;
