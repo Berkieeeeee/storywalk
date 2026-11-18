@@ -38,4 +38,32 @@ export const MIGRATIONS: string[] = [
     waarde TEXT NOT NULL
   );
   `,
+
+  // 2. Gedownloade audio per hoofdstuk en de luisterpositie per boek. Geen foreign key naar
+  // audioboek of hoofdstuk: die worden bij elke nieuwe versie van audioboeken.ts leeggemaakt en
+  // opnieuw gevuld, en dan zouden alle downloads en posities meegaan.
+  `
+  CREATE TABLE audiobestand (
+    boek TEXT NOT NULL,                            -- code van het audioboek
+    nummer INTEGER NOT NULL CHECK (nummer >= 0),   -- nummer van het hoofdstuk
+    url TEXT NOT NULL,                             -- waar het bestand online staat
+    lokaal_pad TEXT,                               -- waar het bestand op de telefoon staat, na het downloaden
+    grootte_bytes INTEGER CHECK (grootte_bytes IS NULL OR grootte_bytes >= 0),
+    duur_seconden INTEGER CHECK (duur_seconden IS NULL OR duur_seconden >= 0),
+    download_status TEXT NOT NULL DEFAULT 'wachtend' CHECK (download_status IN ('wachtend', 'bezig', 'klaar', 'mislukt')),
+    gedownload_op TEXT,
+    verloopt_op TEXT NOT NULL DEFAULT (datetime('now', '+30 days')), -- daarna mag het bestand weg
+    PRIMARY KEY (boek, nummer)
+  );
+  CREATE INDEX audiobestand_status ON audiobestand (download_status);
+  CREATE INDEX audiobestand_verloopt ON audiobestand (verloopt_op);
+
+  -- Waar het kind gebleven is, per boek.
+  CREATE TABLE luisterpositie (
+    boek TEXT PRIMARY KEY NOT NULL,
+    nummer INTEGER NOT NULL CHECK (nummer >= 0),
+    positie_seconden INTEGER NOT NULL DEFAULT 0 CHECK (positie_seconden >= 0),
+    bijgewerkt_op TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+  `,
 ];
