@@ -9,6 +9,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { glyphSources } from '@/components/Glyph';
 import { Loading } from '@/components/ui';
 import { images } from '@/data/images';
+import { LocalDatabase } from '@/db/LocalDatabase';
 import { AppStateProvider, useApp } from '@/state/AppState';
 import { colors } from '@/theme';
 
@@ -52,10 +53,11 @@ export default function RootLayout() {
   const assetsReady = assets !== undefined || assetsError !== undefined;
   return (
     <SafeAreaProvider>
-      <AppStateProvider>
-        <StatusBar style="dark" />
-        {fontsLoaded && assetsReady ? <Navigator /> : <Loading />}
-      </AppStateProvider>
+      <StatusBar style="dark" />
+      {/* Eerst de database op de telefoon met de audioboeken; de rest van de app gebruikt die. */}
+      <LocalDatabase>
+        <AppStateProvider>{fontsLoaded && assetsReady ? <Navigator /> : <Loading />}</AppStateProvider>
+      </LocalDatabase>
     </SafeAreaProvider>
   );
 }

@@ -75,7 +75,7 @@ De app gebruikt [Supabase](https://supabase.com). Eenmalig instellen:
 | `ouderlijk_toezicht` | welke ouder bij welk kind hoort, met het dagdoel en de soorten opdrachten |
 | `stappen` | stapjes per kind per dag |
 | `luistertijd` | seconden voorgelezen per kind per dag |
-| `audioboek` | de verhalen; `code` is de `id` uit `src/data/stories.ts` |
+| `audioboek` | welke verhalen er zijn; `code` is de code uit `src/db/audioboeken.ts`. De verhalen zelf staan in de database op de telefoon (zie Audioboeken) |
 | `ontgrendeling` | verhalen waarvoor het kind 'Hoera, een nieuw verhaal!' heeft gezien |
 | `voortgang` | per kind en verhaal het hoofdstuk, de gespaarde stapjes en wanneer de sticker is verdiend |
 
@@ -112,7 +112,7 @@ De schermen gebruiken NativeWind 4 met Tailwind CSS 3. Gebruik `className`-utili
 | Audioboeken afspelen | `src/app/kind/[id]/luisteren.tsx`: luisterboekspeler met pauze, 15 seconden terug of vooruit en een hoofdstukkenlijst. Voorlezen gaat met `expo-speech` in het Nederlands (`src/hooks/useReader.ts`) |
 | Voortgang bijhouden | `src/state/AppState.tsx`: hoofdstuk per verhaal, stapjes en luistertijd per dag en stickers, per account opgeslagen in Supabase (`src/state/database.ts`) met een kopie op het toestel |
 | Stappenteller | `src/hooks/useStepCounter.ts` met `Pedometer` uit `expo-sensors` |
-| Audioboeken ontgrendelen | `unlockAt` per verhaal in `src/data/stories.ts`: nieuwe verhalen gaan open na een totaal aantal stapjes, en het kind ziet dan 'Hoera, een nieuw verhaal!' (`src/app/kind/[id]/nieuw-verhaal.tsx`) |
+| Audioboeken ontgrendelen | `open_bij_stappen` per boek in `src/db/audioboeken.ts`: nieuwe verhalen gaan open na een totaal aantal stapjes, en het kind ziet dan 'Hoera, een nieuw verhaal!' (`src/app/kind/[id]/nieuw-verhaal.tsx`) |
 
 ## Navigatie
 
@@ -160,18 +160,50 @@ src/
     ouder/(tabs)/      ouderomgeving: Vandaag, Verhalen, ouderoverzicht
     ouder/             kindaccount, ouderlijk toezicht
   components/          knoppen, invulvelden, iconen, tabbalk, pincode en ouderonderdelen
-  data/                verhalen, illustraties en datums
+  data/                verhalen (vorm en hulpfuncties), illustraties en datums
+  db/                  database op de telefoon (SQLite): audioboeken en opbouw (zie Audioboeken)
   hooks/               stappenteller en voorlezen
   state/               app-status, accounts, database, synchronisatie en opslag op het toestel
   theme.ts             kleuren en lettertypes
 supabase/migrations/   tabellen, functies en beveiliging van de database
 ```
 
-## Verhalen toevoegen
+## Audioboeken
 
-Verhalen staan in `src/data/stories.ts`. Elk hoofdstuk heeft een aantal stapjes dat het kind eerst moet lopen, een tekst die wordt voorgelezen en eventueel een opdracht (`balans` of `snel`). De speelduur in de speler is een schatting op basis van het aantal woorden, omdat de voorleesstem geen vaste lengte heeft. Wil je echte audioboeken in plaats van de voorleesstem, vervang dan `useReader` door afspelen met `expo-audio`.
+De audioboeken staan in een SQLite-database op de telefoon (`expo-sqlite`), niet in Supabase. Elk toestel heeft een eigen kopie. De inhoud staat in de repo, zodat iedereen boeken kan toevoegen en teksten kan verbeteren via een pull request.
 
-Zet een nieuw verhaal ook in de tabel `audioboek`, met de `id` uit `stories.ts` als `code`. Anders wordt de voortgang van dat verhaal niet in de database bewaard (de app meldt dat in de console).
+| Bestand | Wat erin staat |
+| --- | --- |
+| `src/db/audioboeken.ts` | de boeken en hun hoofdstukken, als SQL. Hier pas je de inhoud aan |
+| `src/db/migrations.ts` | de opbouw van de database (tabellen) |
+| `src/db/local.ts` | wat de app bij het opstarten doet |
+
+**Een boek toevoegen of een tekst aanpassen** doe je in `src/db/audioboeken.ts`. Elk hoofdstuk heeft:
+- een aantal stapjes dat het kind eerst moet lopen;
+- een tekst die wordt voorgelezen;
+- eventueel een opdracht (`balans` of `snel`).
+
+Bij het opstarten ziet de app dat de lijst is veranderd en vervangt hij de oude in de database; een migratie is niet nodig. Zet een nieuw boek ook in de tabel `audioboek` in Supabase, met dezelfde `code`. Daar staat alleen de code en de titel, maar zonder die rij wordt de voortgang van het boek niet bewaard (de app meldt dat in de console).
+
+Klopt er iets niet in de lijst, dan meldt de app dat bij het opstarten. Voorbeelden:
+- een omslag die niet in `src/data/images.ts` staat;
+- een opdracht zonder uitleg;
+- een SQL-fout, zoals een `'` in een tekst die niet verdubbeld is tot `''`.
+
+De vorige inhoud blijft dan staan.
+
+**De opbouw veranderen** (een tabel of kolom erbij) doe je met een nieuwe migratie onderaan `src/db/migrations.ts`. Pas een migratie die al in git staat niet meer aan en verwijder er geen: een telefoon die hem al heeft uitgevoerd, doet dat niet opnieuw. Draaien twee mensen tegelijk een nieuwe migratie met hetzelfde nummer, verwijder dan de app (of in de browser de sitegegevens) en start opnieuw.
+
+**In de browser** draait SQLite als WebAssembly en bewaart het de database in de opslag van de browser. Die kan maar in één tabblad tegelijk open zijn; in een tweede tabblad meldt de app dat. Na het ophalen van deze wijziging start je Expo opnieuw met `npx expo start -c`, omdat `metro.config.js` is aangepast.
+
+**Echte audiobestanden** in plaats van de voorleesstem:
+- Zet de bestanden in `assets/audio/`. Ze gaan dan mee in de app, dus er is geen opslag in Supabase voor nodig.
+- Zet de bestanden zelf niet in SQLite: om ze af te spelen moeten het toch bestanden zijn, en dan staan ze dubbel op de telefoon. In de database komt per hoofdstuk alleen welk bestand erbij hoort (een nieuwe migratie met een kolom).
+- Een lijstje zoals `src/data/images.ts` koppelt die naam aan het bestand, omdat React Native alleen bestanden met een vaste `require` meeneemt.
+- Speel ze af met `expo-audio` in plaats van `useReader`.
+- Grote bestanden zet je in git met Git LFS.
+
+De speelduur in de speler is nu een schatting op basis van het aantal woorden, omdat de voorleesstem geen vaste lengte heeft.
 
 ## Illustraties
 

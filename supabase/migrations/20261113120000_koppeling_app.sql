@@ -11,7 +11,8 @@
 --                       voor dat kind (dagdoel, soorten opdrachten).
 --   stappen             stapjes per kind per dag.
 --   luistertijd         seconden voorgelezen per kind per dag.
---   audioboek           de verhalen; `code` is de id uit src/data/stories.ts.
+--   audioboek           welke verhalen er zijn; `code` is de code uit src/db/audioboeken.ts. De
+--                       verhalen zelf (hoofdstukken, teksten) staan in de database op de telefoon.
 --   ontgrendeling       verhalen waarvoor het kind 'Hoera, een nieuw verhaal!' heeft gezien.
 --   voortgang           per kind en verhaal: hoofdstuk, gespaarde stapjes en de sticker.
 
@@ -127,7 +128,7 @@ create table if not exists public.voortgang (
   unique (kind_id, boek_id)
 );
 
--- 5. De verhalen uit src/data/stories.ts ----------------------------------------------------
+-- 5. De verhalen uit src/db/audioboeken.ts --------------------------------------------------
 -- Voeg je een verhaal toe in de app, zet het dan ook hier (of in de tabel audioboek).
 
 insert into public.audioboek (code, titel) values

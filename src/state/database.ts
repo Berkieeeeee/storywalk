@@ -41,7 +41,8 @@ function fail(error: { message: string; code?: string }, melding: string): never
   throw new AccountError(offline ? OFFLINE : melding);
 }
 
-// De verhalen staan in src/data/stories.ts; de tabel audioboek koppelt hun id (`code`) aan een boek_id.
+// De verhalen zelf staan in de database op de telefoon (src/db/audioboeken.ts). In Supabase koppelt
+// de tabel audioboek alleen hun code aan een boek_id, zodat de voortgang bewaard kan worden.
 type Boeken = { boekId: Map<string, number>; code: Map<number, string> };
 let boekenCache: Boeken | null = null;
 
