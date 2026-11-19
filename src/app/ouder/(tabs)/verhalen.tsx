@@ -101,7 +101,10 @@ function OpenStory({ child, story }: { child: Child; story: Story }) {
           <T size={13} color={plank.accent}>
             {minutes(total)} • van {child.name}
           </T>
-          <PillButton label={p.done ? 'Opnieuw' : 'Luisteren'} icon="play-18" height={42} size={16} onPress={listen} />
+          <View className="flex-row items-center gap-3">
+            <PillButton label={p.done ? 'Opnieuw' : 'Luisteren'} icon="play-18" height={42} size={16} onPress={listen} />
+            <PillButton label={p.done ? 'Opnieuw' : ''} icon="arrow-circle-down" height={42} size={16} onPress={listen} />
+          </View>
         </View>
       </View>
       <View className="flex-row items-center gap-2">

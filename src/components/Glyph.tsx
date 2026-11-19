@@ -30,6 +30,7 @@ const glyphs = {
   'plus-17': { src: require('../../assets/icons/plus-17.svg'), size: 17 },
   'user-round-21': { src: require('../../assets/icons/user-round-21.svg'), size: 21 },
   'shield-check-21': { src: require('../../assets/icons/shield-check-21.svg'), size: 21 },
+  'arrow-circle-down': { src: require('../../assets/icons/arrow-circle-down.svg'), size: 21 },
 } as const;
 
 export type GlyphName = keyof typeof glyphs;
