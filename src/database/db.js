@@ -2,7 +2,7 @@
 // Gebruik: import { getDb, slaBoekOp, ... } from './database/db';
 
 import * as SQLite from 'expo-sqlite';
-import { SCHEMA_SQL, SCHEMA_VERSIE } from './schema';
+import { SCHEMA_SQL, SCHEMA_VERSIE, UPGRADES } from './schema';
 
 const DB_NAAM = 'storywalk_cache.db';
 
@@ -29,8 +29,16 @@ async function openEnInitialiseer() {
   const huidigeVersie = rij?.user_version ?? 0;
 
   if (huidigeVersie < SCHEMA_VERSIE) {
-    await db.execAsync(SCHEMA_SQL);
-    await db.execAsync(`PRAGMA user_version = ${SCHEMA_VERSIE};`);
+    await db.withTransactionAsync(async () => {
+      // Een toestel met een oudere versie eerst bijwerken (zie UPGRADES in schema.js).
+      if (huidigeVersie > 0) {
+        for (let v = huidigeVersie + 1; v <= SCHEMA_VERSIE; v++) {
+          if (UPGRADES[v]) await db.execAsync(UPGRADES[v]);
+        }
+      }
+      await db.execAsync(SCHEMA_SQL);
+      await db.execAsync(`PRAGMA user_version = ${SCHEMA_VERSIE};`);
+    });
   }
 
   return db;
@@ -74,10 +82,18 @@ export async function slaBoekOp(boek, bestanden) {
     );
 
     for (const b of bestanden) {
+      // Bestaat het hoofdstuk al, dan blijft de download staan. Alleen als de url verandert,
+      // moet het bestand opnieuw gedownload worden (status terug naar 'wachtend').
       await db.runAsync(
-        `INSERT OR IGNORE INTO audiobestand
+        `INSERT INTO audiobestand
            (boek_id, volgnummer, titel, azure_url, duur_seconden)
-         VALUES (?, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(boek_id, volgnummer) DO UPDATE SET
+           titel           = excluded.titel,
+           duur_seconden   = excluded.duur_seconden,
+           download_status = CASE WHEN audiobestand.azure_url = excluded.azure_url
+                                  THEN audiobestand.download_status ELSE 'wachtend' END,
+           azure_url       = excluded.azure_url`,
         [boek.boek_id, b.volgnummer, b.titel ?? null, b.azure_url, b.duur_seconden ?? null]
       );
     }
@@ -210,30 +226,59 @@ export async function getMp3(audioId) {
 // Luisterpositie
 // ---------------------------------------------------------
 
-/** Slaat op waar het kind gebleven is (overschrijft de vorige positie). */
-export async function slaPositieOp(boekId, audioId, positieSeconden) {
+/**
+ * Slaat op waar het kind gebleven is (overschrijft de vorige positie van dit kind in dit boek).
+ * bijgewerktOp: alleen meegeven bij een positie uit Supabase ('YYYY-MM-DD HH:MM:SS', UTC);
+ * anders is het nu.
+ * @param {string | number} kindId
+ * @param {string} boekId
+ * @param {number} audioId
+ * @param {number} positieSeconden
+ * @param {string | null} [bijgewerktOp]
+ */
+export async function slaPositieOp(kindId, boekId, audioId, positieSeconden, bijgewerktOp = null) {
   const db = await getDb();
   await db.runAsync(
-    `INSERT INTO luisterpositie (boek_id, audio_id, positie_seconden, bijgewerkt_op)
-     VALUES (?, ?, ?, datetime('now'))
-     ON CONFLICT(boek_id) DO UPDATE SET
+    `INSERT INTO luisterpositie (kind_id, boek_id, audio_id, positie_seconden, bijgewerkt_op)
+     VALUES (?, ?, ?, ?, COALESCE(?, datetime('now')))
+     ON CONFLICT(kind_id, boek_id) DO UPDATE SET
        audio_id         = excluded.audio_id,
        positie_seconden = excluded.positie_seconden,
        bijgewerkt_op    = excluded.bijgewerkt_op;`,
-    [boekId, audioId, Math.max(0, Math.floor(positieSeconden))]
+    [String(kindId), boekId, audioId, Math.max(0, Math.floor(positieSeconden)), bijgewerktOp]
   );
 }
 
-/** Haalt de luisterpositie op, of null als het kind nog niet begonnen is. */
-export async function getPositie(boekId) {
+/** Haalt de luisterpositie van een kind in een boek op, of null als het nog niet begonnen is. */
+export async function getPositie(kindId, boekId) {
   const db = await getDb();
   return db.getFirstAsync(
-    `SELECT l.boek_id, l.audio_id, l.positie_seconden, a.lokaal_pad, a.volgnummer
+    `SELECT l.kind_id, l.boek_id, l.audio_id, l.positie_seconden, l.bijgewerkt_op, a.lokaal_pad, a.volgnummer
        FROM luisterpositie l
        JOIN audiobestand a ON a.audio_id = l.audio_id
-      WHERE l.boek_id = ?;`,
-    [boekId]
+      WHERE l.kind_id = ? AND l.boek_id = ?;`,
+    [String(kindId), boekId]
   );
+}
+
+/** Alle luisterposities op dit toestel, met het hoofdstuknummer (voor de sync met Supabase). */
+export async function getAlleLuisterposities() {
+  const db = await getDb();
+  return db.getAllAsync(
+    `SELECT l.kind_id, l.boek_id, a.volgnummer, l.positie_seconden, l.bijgewerkt_op
+       FROM luisterpositie l
+       JOIN audiobestand a ON a.audio_id = l.audio_id;`
+  );
+}
+
+/** Het audio_id van een hoofdstuk, of null als dat hoofdstuk hier (nog) niet staat. */
+export async function getAudioId(boekId, volgnummer) {
+  const db = await getDb();
+  const rij = await db.getFirstAsync(
+    'SELECT audio_id FROM audiobestand WHERE boek_id = ? AND volgnummer = ?;',
+    [boekId, volgnummer]
+  );
+  return rij ? rij.audio_id : null;
 }
 
 // ---------------------------------------------------------

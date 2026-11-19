@@ -2,7 +2,15 @@
 // Zelfde ontwerp als storywalk_cache.sql, maar met CREATE ... IF NOT EXISTS,
 // zodat het veilig is om dit bij elke start van de app uit te voeren.
 
-export const SCHEMA_VERSIE = 2;
+export const SCHEMA_VERSIE = 3;
+
+// Wat er moet gebeuren op een toestel met een oudere versie, vóór SCHEMA_SQL draait.
+// CREATE TABLE IF NOT EXISTS verandert een bestaande tabel niet, dus een tabel met een nieuwe opbouw
+// moet eerst weg. Sleutel = de versie die het toestel daarna heeft.
+export const UPGRADES = {
+  // 3: luisterpositie is per kind (kind_id erbij). De oude posities hadden geen kind en vervallen.
+  3: 'DROP TABLE IF EXISTS luisterpositie;',
+};
 
 export const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS boek (
@@ -44,11 +52,15 @@ CREATE TABLE IF NOT EXISTS audio_blob (
     FOREIGN KEY (audio_id) REFERENCES audiobestand(audio_id) ON DELETE CASCADE
 );
 
+-- Waar een kind gebleven is, per kind en per boek. Meerdere kinderen kunnen één toestel delen.
+-- Wordt gesynct met voortgang.positie_* in Supabase (src/database/syncSupabase.ts).
 CREATE TABLE IF NOT EXISTS luisterpositie (
-    boek_id           TEXT    PRIMARY KEY,
+    kind_id           TEXT    NOT NULL,     -- account_id van het kind in Supabase
+    boek_id           TEXT    NOT NULL,
     audio_id          INTEGER NOT NULL,
     positie_seconden  INTEGER NOT NULL DEFAULT 0 CHECK (positie_seconden >= 0),
-    bijgewerkt_op     TEXT    NOT NULL DEFAULT (datetime('now')),
+    bijgewerkt_op     TEXT    NOT NULL DEFAULT (datetime('now')),   -- UTC
+    PRIMARY KEY (kind_id, boek_id),
     FOREIGN KEY (boek_id)  REFERENCES boek(boek_id)          ON DELETE CASCADE,
     FOREIGN KEY (audio_id) REFERENCES audiobestand(audio_id) ON DELETE CASCADE
 );

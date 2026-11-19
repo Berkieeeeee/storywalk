@@ -12,6 +12,7 @@ import { Loading } from '@/components/ui';
 import { images } from '@/data/images';
 import { getDb } from '@/database/db';
 import { syncBoeken } from '@/database/syncBoeken';
+import { syncMetSupabase } from '@/database/syncSupabase';
 import { LocalDatabase } from '@/db/LocalDatabase';
 import { AppStateProvider, useApp } from '@/state/AppState';
 import { colors } from '@/theme';
@@ -77,6 +78,8 @@ function Navigator() {
   // in RootLayout: Navigator draait pas binnen <LocalDatabase>, als storywalk.db klaar is. In de browser
   // gaan twee databases die tegelijk opstarten mis (expo-sqlite op web), met 'table audiobestand
   // already exists' en 'cannot start a transaction within a transaction'.
+  // Daarna de sync met Supabase (mp3-urls en luisterposities, zie src/database/syncSupabase.ts). Die
+  // draait opnieuw als een ouder inlogt; zonder internet slaat hij stil over.
   useEffect(() => {
     (async () => {
       try {
@@ -84,9 +87,15 @@ function Navigator() {
         await syncBoeken(localDb);
       } catch (e) {
         console.error('Lokale database openen mislukt:', e);
+        return;
+      }
+      try {
+        await syncMetSupabase(localDb);
+      } catch (e) {
+        console.warn('Sync met Supabase mislukt, volgende keer opnieuw:', e);
       }
     })();
-  }, [localDb]);
+  }, [localDb, loggedIn]);
 
   // Alle schermen die niet open zijn: die vragen om een ingelogde ouder met een pincode.
   const protectedRoutes = useMemo(() => {
