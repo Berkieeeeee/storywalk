@@ -66,4 +66,16 @@ export const MIGRATIONS: string[] = [
     bijgewerkt_op TEXT NOT NULL DEFAULT (datetime('now'))
   );
   `,
+
+  // 3. Stapjes per kind per dag, zoals de stappenteller ze telt. Van hieruit gaan ze naar de tabel
+  // stappen in Supabase (zie stappen.ts en src/state/sync.ts).
+  `
+  CREATE TABLE stappen (
+    kind_id TEXT NOT NULL,                         -- id van het kind: account_id in Supabase, als tekst
+    datum TEXT NOT NULL,                           -- YYYY-MM-DD, de datum op de telefoon
+    aantal INTEGER NOT NULL DEFAULT 0 CHECK (aantal >= 0),
+    verstuurd INTEGER NOT NULL DEFAULT 0 CHECK (verstuurd >= 0), -- het aantal dat al in Supabase staat
+    PRIMARY KEY (kind_id, datum)
+  );
+  `,
 ];

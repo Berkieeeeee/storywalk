@@ -83,6 +83,8 @@ Een ouder ziet en wijzigt alleen het eigen account en de gegevens van de eigen k
 
 **Hoe de app synchroniseert** (`src/state/sync.ts` en `src/state/database.ts`): de app werkt met een kopie op het toestel, zodat lopen en luisteren ook zonder internet doorgaan. Wijzigingen worden een paar seconden verzameld en dan verstuurd; lukt dat niet, dan probeert de app het na een halve minuut opnieuw, en ook als de app naar de achtergrond gaat. Terug op de voorgrond haalt de app de nieuwste gegevens op. Voor een kind toevoegen of verwijderen en voor inloggen is wel internet nodig. Lopen met hetzelfde kind op twee telefoons tegelijk telt niet op: de telefoon die als laatste verstuurt, bepaalt het aantal stapjes van die dag.
 
+**De stapjes** gaan via de database op de telefoon: de stappenteller schrijft ze in de SQLite-tabel `stappen` (`src/db/stappen.ts`), en van daaruit gaan ze naar de tabel `stappen` in Supabase. Per dag onthoudt de telefoon hoeveel stapjes er al in Supabase staan, dus alleen wat nog ontbreekt wordt verstuurd. Stapjes van een ander toestel komen bij het ophalen in dezelfde tabel. De rest (voortgang, instellingen, luistertijd) staat als kopie in AsyncStorage (`src/state/storage.ts`).
+
 ## TestFlight
 
 StoryWalk wordt alleen via TestFlight uitgebracht, voor iPhone. De browser en Expo Go zijn alleen om te ontwikkelen.
@@ -161,11 +163,12 @@ src/
     ouder/             kindaccount, ouderlijk toezicht
   components/          knoppen, invulvelden, iconen, tabbalk, pincode en ouderonderdelen
   data/                verhalen (vorm en hulpfuncties), illustraties en datums
-  db/                  database op de telefoon (SQLite): audioboeken en opbouw (zie Audioboeken)
+  db/                  database op de telefoon (SQLite): audioboeken, stapjes en opbouw (zie Audioboeken)
   hooks/               stappenteller en voorlezen
   state/               app-status, accounts, database, synchronisatie en opslag op het toestel
   theme.ts             kleuren en lettertypes
 supabase/migrations/   tabellen, functies en beveiliging van de database
+supabase/functions/    Edge Functions: tijdelijke links naar de audiobestanden in Azure (zie Audiobestanden in Azure)
 ```
 
 ## Audioboeken
@@ -177,6 +180,8 @@ De audioboeken staan in een SQLite-database op de telefoon (`expo-sqlite`), niet
 | `src/db/audioboeken.ts` | de boeken en hun hoofdstukken, als SQL. Hier pas je de inhoud aan |
 | `src/db/migrations.ts` | de opbouw van de database (tabellen) |
 | `src/db/local.ts` | wat de app bij het opstarten doet |
+| `src/db/stappen.ts` | de stapjes per kind per dag, voordat ze naar Supabase gaan (zie Database) |
+| `src/db/audiobestanden.ts` | welke audiobestanden gedownload zijn, en de luisterpositie (wordt nog niet gebruikt) |
 
 **Een boek toevoegen of een tekst aanpassen** doe je in `src/db/audioboeken.ts`. Elk hoofdstuk heeft:
 - een aantal stapjes dat het kind eerst moet lopen;
@@ -196,14 +201,27 @@ De vorige inhoud blijft dan staan.
 
 **In de browser** draait SQLite als WebAssembly en bewaart het de database in de opslag van de browser. Die kan maar in één tabblad tegelijk open zijn; in een tweede tabblad meldt de app dat. Na het ophalen van deze wijziging start je Expo opnieuw met `npx expo start -c`, omdat `metro.config.js` is aangepast.
 
-**Echte audiobestanden** in plaats van de voorleesstem:
-- Zet de bestanden in `assets/audio/`. Ze gaan dan mee in de app, dus er is geen opslag in Supabase voor nodig.
-- Zet de bestanden zelf niet in SQLite: om ze af te spelen moeten het toch bestanden zijn, en dan staan ze dubbel op de telefoon. In de database komt per hoofdstuk alleen welk bestand erbij hoort (een nieuwe migratie met een kolom).
-- Een lijstje zoals `src/data/images.ts` koppelt die naam aan het bestand, omdat React Native alleen bestanden met een vaste `require` meeneemt.
-- Speel ze af met `expo-audio` in plaats van `useReader`.
-- Grote bestanden zet je in git met Git LFS.
-
 De speelduur in de speler is nu een schatting op basis van het aantal woorden, omdat de voorleesstem geen vaste lengte heeft.
+
+## Audiobestanden in Azure
+
+De audiobestanden van de luisterboeken komen in Azure Blob Storage. De app krijgt nooit de sleutel van Azure, want alles in de app is uit te lezen. In plaats daarvan vraagt de app aan Supabase een tijdelijke link naar één bestand (een SAS-URL), en downloadt het bestand daarmee rechtstreeks uit Azure.
+
+```
+app ──download request──▶ Supabase (Edge Function audiobestand-sas-url) ──▶ SAS-URL, 15 minuten geldig
+app ◀──────────────────── Azure Blob Storage (container luisterboeken)  ──▶ bestand op de telefoon (SQLite houdt bij welke)
+```
+
+**Indeling in Azure.** Eén container, standaard `luisterboeken`, zonder openbare toegang. Per hoofdstuk één bestand: `<code van het boek>/<nummer van het hoofdstuk>.mp3`, dus `grote-bos/0.mp3`, `grote-bos/1.mp3`, ... De code en de nummers zijn die uit `src/db/audioboeken.ts`.
+
+**De Edge Function** (`supabase/functions/audiobestand-sas-url/`) controleert of er een ouder is ingelogd en of het boek in de tabel `audioboek` staat. Daarna geeft hij een link terug die 15 minuten alleen lezen toestaat. In de app vraag je zo'n link met `audiobestandUrl(boek, nummer)` uit `src/state/database.ts`. Sla de link niet op, maar vraag vlak voor elke download een nieuwe.
+
+Eenmalig instellen:
+1. Maak in Azure een opslagaccount met de container `luisterboeken` (access level Private). Kopieer onder Security + networking → Access keys de naam van het account en een key.
+2. Zet die in Supabase als secrets van de Edge Functions: `AZURE_STORAGE_ACCOUNT`, `AZURE_STORAGE_KEY`, en `AZURE_STORAGE_CONTAINER` als de container anders heet. Dat kan in het dashboard (Edge Functions → Secrets), of met `npx supabase secrets set AZURE_STORAGE_ACCOUNT=... AZURE_STORAGE_KEY=...`.
+3. Deploy de functie: `npx supabase functions deploy audiobestand-sas-url --no-verify-jwt --project-ref <project-id>`. `--no-verify-jwt` is nodig omdat de functie de login zelf controleert; zo werkt hij ook met de nieuwe API keys. In het dashboard kan het ook: zet daar beide bestanden neer en zet 'Verify JWT' uit.
+
+Het downloaden zelf (`expo-file-system`, bijhouden in de SQLite-tabel `audiobestand`) en het afspelen van de bestanden (`expo-audio`) zijn nog niet gebouwd. Tot dan leest de voorleesstem de teksten voor.
 
 ## Illustraties
 

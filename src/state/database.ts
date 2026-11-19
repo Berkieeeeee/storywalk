@@ -1,5 +1,7 @@
+import { FunctionsFetchError } from '@supabase/supabase-js';
 import { avatars, AvatarKey } from '@/data/images';
 import { stories } from '@/data/stories';
+import type { StapRij } from '@/db/stappen';
 import { AccountError, OFFLINE } from './accounts';
 import type { Child, ChildSettings, State, StoryProgress } from './AppState';
 import { supabase } from './supabase';
@@ -163,6 +165,7 @@ const changedKeys = (before: Record<string, number>, after: Record<string, numbe
 /**
  * Stuurt alles wat tussen `prev` (wat de database al heeft) en `next` is veranderd naar de database.
  * Elke schrijfactie zet een eindwaarde neer, dus nog een keer proberen na een fout kan geen kwaad.
+ * De stapjes gaan niet hiermee, maar met pushSteps, vanuit de database op de telefoon.
  */
 export async function pushChanges(prev: State, next: State): Promise<void> {
   if (prev === next) return;
@@ -192,9 +195,6 @@ export async function pushChanges(prev: State, next: State): Promise<void> {
           .eq('kind_id', kind_id),
       );
     }
-
-    const stappen = changedKeys(old.days, c.days).map((datum) => ({ kind_id, datum, aantal_stappen: c.days[datum] }));
-    if (stappen.length) writes.push(supabase.from('stappen').upsert(stappen, { onConflict: 'kind_id,datum' }));
 
     const luisteren = changedKeys(old.listened, c.listened).map((datum) => ({ kind_id, datum, seconden: c.listened[datum] }));
     if (luisteren.length) writes.push(supabase.from('luistertijd').upsert(luisteren, { onConflict: 'kind_id,datum' }));
@@ -232,6 +232,32 @@ export async function pushChanges(prev: State, next: State): Promise<void> {
   const results = await Promise.all(writes);
   const failed = results.find((r) => r.error);
   if (failed?.error) fail(failed.error, 'De wijzigingen konden niet worden opgeslagen.');
+}
+
+/**
+ * Stuurt stapjes uit de database op de telefoon (src/db/stappen.ts) naar de tabel stappen. Het aantal
+ * vervangt wat er voor die dag staat, dus nog een keer proberen na een fout kan geen kwaad.
+ */
+export async function pushSteps(rows: StapRij[]) {
+  for (let from = 0; from < rows.length; from += PAGE) {
+    const stappen = rows.slice(from, from + PAGE).map((r) => ({ kind_id: Number(r.kind_id), datum: r.datum, aantal_stappen: r.aantal }));
+    const { error } = await supabase.from('stappen').upsert(stappen, { onConflict: 'kind_id,datum' });
+    if (error) fail(error, 'De stapjes konden niet worden opgeslagen.');
+  }
+}
+
+/**
+ * Een tijdelijke link (SAS-URL) om een audiobestand uit Azure Blob Storage te downloaden; hij werkt
+ * 15 minuten. Sla hem niet op, maar vraag vlak voor elke download een nieuwe. De link komt van de
+ * Edge Function in supabase/functions/audiobestand-sas-url.
+ */
+export async function audiobestandUrl(boek: string, nummer: number): Promise<{ url: string; verloopt_op: string }> {
+  const { data, error } = await supabase.functions.invoke<{ url: string; verloopt_op: string }>('audiobestand-sas-url', {
+    body: { boek, nummer },
+  });
+  if (error instanceof FunctionsFetchError) throw new AccountError(OFFLINE);
+  if (error || !data) fail({ message: error?.message ?? 'Geen antwoord van audiobestand-sas-url' }, 'Het audiobestand kon niet worden opgehaald.');
+  return data;
 }
 
 /** Maakt een kind aan bij de ingelogde ouder en geeft het id terug. */
