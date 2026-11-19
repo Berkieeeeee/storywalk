@@ -166,18 +166,30 @@ export async function markeerDownloadKlaar(audioId, lokaalPad, grootteBytes) {
 /**
  * Downloadt de mp3 van Azure en slaat hem als BLOB op in SQLite.
  * Zet daarna de downloadstatus op 'klaar' (of 'mislukt' bij een fout).
+ *
+ * azure_url is het pad van het bestand in de Azure-container, zoals 'grote-bos/0.mp3' (zie
+ * syncBoeken.ts). De container is privé: vraagUrl(boek, volgnummer) geeft vlak voor de download een
+ * tijdelijke link (SAS-URL). Gebruik daarvoor downloadHoofdstuk in download.ts. Staat er al een
+ * volledige https-url in azure_url, dan wordt die direct gebruikt.
+ * @param {number} audioId
+ * @param {((boek: string, volgnummer: number) => Promise<string>) | null} [vraagUrl]
  */
-export async function downloadMp3NaarBlob(audioId) {
+export async function downloadMp3NaarBlob(audioId, vraagUrl = null) {
   const db = await getDb();
   const rij = await db.getFirstAsync(
-    'SELECT azure_url FROM audiobestand WHERE audio_id = ?;',
+    'SELECT boek_id, volgnummer, azure_url FROM audiobestand WHERE audio_id = ?;',
     [audioId]
   );
   if (!rij) throw new Error(`Audiobestand ${audioId} bestaat niet`);
 
   await zetDownloadStatus(audioId, 'bezig');
   try {
-    const response = await fetch(rij.azure_url);
+    let url = rij.azure_url;
+    if (!/^https?:\/\//.test(url)) {
+      if (!vraagUrl) throw new Error(`Geen link voor ${url}: geef vraagUrl mee (zie download.ts)`);
+      url = await vraagUrl(rij.boek_id, rij.volgnummer);
+    }
+    const response = await fetch(url);
     if (!response.ok) throw new Error(`Download mislukt: HTTP ${response.status}`);
     const bytes = new Uint8Array(await response.arrayBuffer());
     await slaMp3Op(audioId, bytes);

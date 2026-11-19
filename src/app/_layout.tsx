@@ -78,7 +78,7 @@ function Navigator() {
   // in RootLayout: Navigator draait pas binnen <LocalDatabase>, als storywalk.db klaar is. In de browser
   // gaan twee databases die tegelijk opstarten mis (expo-sqlite op web), met 'table audiobestand
   // already exists' en 'cannot start a transaction within a transaction'.
-  // Daarna de sync met Supabase (mp3-urls en luisterposities, zie src/database/syncSupabase.ts). Die
+  // Daarna de sync met Supabase (luisterposities, zie src/database/syncSupabase.ts). Die
   // draait opnieuw als een ouder inlogt; zonder internet slaat hij stil over.
   useEffect(() => {
     (async () => {
@@ -90,7 +90,7 @@ function Navigator() {
         return;
       }
       try {
-        await syncMetSupabase(localDb);
+        await syncMetSupabase();
       } catch (e) {
         console.warn('Sync met Supabase mislukt, volgende keer opnieuw:', e);
       }
