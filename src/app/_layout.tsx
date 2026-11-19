@@ -3,12 +3,15 @@ import { Fredoka_600SemiBold, Fredoka_700Bold, useFonts } from '@expo-google-fon
 import { Nunito_500Medium, Nunito_600SemiBold, Nunito_700Bold, Nunito_800ExtraBold, Nunito_900Black } from '@expo-google-fonts/nunito';
 import { useAssets } from 'expo-asset';
 import { Stack, useSegments, useSitemap } from 'expo-router';
+import { useSQLiteContext } from 'expo-sqlite';
 import { StatusBar } from 'expo-status-bar';
 import React, { useEffect, useMemo } from 'react';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { glyphSources } from '@/components/Glyph';
 import { Loading } from '@/components/ui';
 import { images } from '@/data/images';
+import { getDb } from '@/database/db';
+import { syncBoeken } from '@/database/syncBoeken';
 import { LocalDatabase } from '@/db/LocalDatabase';
 import { AppStateProvider, useApp } from '@/state/AppState';
 import { colors } from '@/theme';
@@ -67,6 +70,23 @@ function Navigator() {
   const segments = useSegments();
   const first: string | undefined = segments[0];
   const sitemap = useSitemap();
+  const localDb = useSQLiteContext();
+
+  // De lokale cache-database (src/database) één keer openen bij het opstarten en de boeken uit
+  // storywalk.db erin zetten (zie src/database/syncBoeken.ts). Dit staat hier en niet
+  // in RootLayout: Navigator draait pas binnen <LocalDatabase>, als storywalk.db klaar is. In de browser
+  // gaan twee databases die tegelijk opstarten mis (expo-sqlite op web), met 'table audiobestand
+  // already exists' en 'cannot start a transaction within a transaction'.
+  useEffect(() => {
+    (async () => {
+      try {
+        await getDb();
+        await syncBoeken(localDb);
+      } catch (e) {
+        console.error('Lokale database openen mislukt:', e);
+      }
+    })();
+  }, [localDb]);
 
   // Alle schermen die niet open zijn: die vragen om een ingelogde ouder met een pincode.
   const protectedRoutes = useMemo(() => {
