@@ -1,5 +1,15 @@
+import type { SQLiteDatabase } from 'expo-sqlite';
+import {
+  leesStappen,
+  markeerVerstuurd,
+  neemServerStappenOver,
+  onverstuurdeStappen,
+  telStappen,
+  wisStappen,
+  zetOudeStappenOver,
+} from '@/db/stappen';
 import type { Child, State } from './AppState';
-import { loadRemote, pushChanges } from './database';
+import { loadRemote, pushChanges, pushSteps } from './database';
 import { Cache, saveCache } from './storage';
 
 // Wijzigingen worden een paar seconden verzameld en dan in één keer verstuurd. Zo gaat niet
@@ -12,20 +22,40 @@ const RETRY = 30000;
  * Houdt de gegevens van één ouder gelijk met de database. `state` is wat de app laat zien,
  * `remote` wat de database al heeft. Beide worden ook op het toestel bewaard (zie storage.ts),
  * zodat wijzigingen zonder internet niet verloren gaan.
+ *
+ * De stapjes staan apart, in de database op de telefoon (SQLite, src/db/stappen.ts): de
+ * stappenteller schrijft daarin en van daaruit gaan ze naar Supabase. `days` en `totalSteps` in
+ * `state` zijn een kopie daarvan voor de schermen; in de kopie in AsyncStorage staan ze niet.
  */
 export class Sync {
   state: State;
   remote: State;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private queue: Promise<boolean> = Promise.resolve(true);
+  // Schrijfacties naar de stappentabel, achter elkaar. Versturen wacht hierop.
+  private writes: Promise<void> = Promise.resolve();
   private stopped = false;
 
   constructor(
     readonly accountId: string,
     cache: Cache,
+    private readonly db: SQLiteDatabase,
   ) {
     this.state = cache.state;
     this.remote = cache.remote;
+  }
+
+  /**
+   * Zet de stapjes uit de database op de telefoon in `state`. Een kopie van een oudere versie van
+   * de app had de stapjes nog in AsyncStorage; die worden eerst overgezet.
+   */
+  async loadSteps() {
+    for (const c of this.state.children) {
+      if (Object.keys(c.days).length === 0) continue;
+      const sent = this.remote.children.find((r) => r.id === c.id)?.days ?? {};
+      await zetOudeStappenOver(this.db, c.id, c.days, sent);
+    }
+    this.state = await this.withSteps(this.state);
   }
 
   /** De app heeft nieuwe gegevens. */
@@ -34,6 +64,12 @@ export class Sync {
     this.state = state;
     this.save();
     if (state !== this.remote) this.schedule(DELAY);
+  }
+
+  /** Nieuwe stapjes van de stappenteller. De app zet ze zelf ook in `state` (zie addSteps in AppState). */
+  addSteps(kindId: string, datum: string, aantal: number) {
+    if (this.stopped) return;
+    this.write(() => telStappen(this.db, kindId, datum, aantal));
   }
 
   /** Een kind dat net in de database is aangemaakt. `asStored` is hoe het daar nu staat. */
@@ -46,6 +82,14 @@ export class Sync {
   removedChild(id: string) {
     this.remote = { ...this.remote, children: this.remote.children.filter((c) => c.id !== id) };
     this.save();
+    this.write(() => wisStappen(this.db, [id]));
+  }
+
+  /** Wist de stapjes van de kinderen van deze ouder van het toestel, na uitloggen of account verwijderen. */
+  async forgetSteps() {
+    const ids = this.state.children.map((c) => c.id);
+    this.write(() => wisStappen(this.db, ids));
+    await this.writes;
   }
 
   /** Verstuurt meteen wat nog niet in de database staat. Geeft true als alles er nu in staat. */
@@ -67,9 +111,16 @@ export class Sync {
     const before = this.state;
     const server = await loadRemote(this.accountId);
     if (this.stopped || this.state !== before) return null;
-    this.state = this.remote = server;
+    // De stapjes van de server in de database op de telefoon zetten, en de schermen die laten zien.
+    await this.writes;
+    for (const c of server.children) await neemServerStappenOver(this.db, c.id, c.days);
+    const gone = before.children.filter((c) => !server.children.some((s) => s.id === c.id)).map((c) => c.id);
+    if (gone.length) await wisStappen(this.db, gone);
+    const merged = await this.withSteps(server);
+    if (this.stopped || this.state !== before) return null;
+    this.state = this.remote = merged;
     this.save();
-    return server;
+    return merged;
   }
 
   stop() {
@@ -89,20 +140,52 @@ export class Sync {
   private async push(): Promise<boolean> {
     if (this.stopped) return false;
     const next = this.state;
-    if (next === this.remote) return true;
     try {
-      await pushChanges(this.remote, next);
+      if (next !== this.remote) await pushChanges(this.remote, next);
+      await this.pushSteps(next);
     } catch {
       this.schedule(RETRY);
       return false;
     }
-    this.remote = next;
-    this.save();
+    if (this.remote !== next) {
+      this.remote = next;
+      this.save();
+    }
     if (this.state !== next) this.schedule(DELAY);
     return true;
   }
 
+  /** Stuurt de stapjes uit de database op de telefoon die nog niet in Supabase staan. */
+  private async pushSteps(state: State) {
+    await this.writes;
+    // Alleen van kinderen van deze ouder; van een verwijderd kind weigert Supabase ze.
+    const ids = new Set(state.children.map((c) => c.id));
+    const rows = (await onverstuurdeStappen(this.db)).filter((r) => ids.has(r.kind_id));
+    if (rows.length === 0) return;
+    await pushSteps(rows);
+    await markeerVerstuurd(this.db, rows);
+  }
+
+  /** `state` met de stapjes uit de database op de telefoon. */
+  private async withSteps(state: State): Promise<State> {
+    const perKind = await leesStappen(this.db, state.children.map((c) => c.id));
+    return {
+      ...state,
+      children: state.children.map((c) => {
+        const days = perKind.get(c.id) ?? {};
+        return { ...c, days, totalSteps: Object.values(days).reduce((sum, n) => sum + n, 0) };
+      }),
+    };
+  }
+
+  private write(task: () => Promise<void>) {
+    this.writes = this.writes.then(task).catch((e: unknown) => console.warn('[stappen]', e));
+  }
+
   private save() {
-    if (!this.stopped) saveCache(this.accountId, { state: this.state, remote: this.remote }).catch(() => {});
+    if (!this.stopped) saveCache(this.accountId, { state: withoutDays(this.state), remote: withoutDays(this.remote) }).catch(() => {});
   }
 }
+
+// De stapjes staan in de database op de telefoon, niet in de kopie in AsyncStorage.
+const withoutDays = (state: State): State => ({ ...state, children: state.children.map((c) => ({ ...c, days: {}, totalSteps: 0 })) });

@@ -1,4 +1,5 @@
 import type { Href } from 'expo-router';
+import { useSQLiteContext } from 'expo-sqlite';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState as RNAppState } from 'react-native';
 import type { AvatarKey } from '@/data/images';
@@ -161,6 +162,8 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   const pinLockRef = useRef<PinLock>(NO_PIN_LOCK);
   // Houdt de gegevens van de ingelogde ouder gelijk met de database.
   const sync = useRef<Sync | null>(null);
+  // De database op de telefoon (SQLite, zie src/db/LocalDatabase.tsx); daarin staan onder meer de stapjes.
+  const db = useSQLiteContext();
 
   const updatePinLock = useCallback((accountId: string, lock: PinLock) => {
     pinLockRef.current = lock;
@@ -180,7 +183,8 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       loadPinLock(acc.id).catch(() => NO_PIN_LOCK),
     ]);
     const empty: State = { parentName: acc.parentName || null, children: [] };
-    const s = new Sync(acc.id, cache ?? { state: empty, remote: empty });
+    const s = new Sync(acc.id, cache ?? { state: empty, remote: empty }, db);
+    await s.loadSteps().catch((e: unknown) => console.warn('[stappen]', e));
     let shown = s.state;
     if (fromServer || !cache) {
       try {
@@ -200,7 +204,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     setParentUnlocked(false);
     setAccount(acc);
     return !fromServer && !!cache;
-  }, []);
+  }, [db]);
 
   /** Haalt op de achtergrond de nieuwste gegevens op, bijvoorbeeld van een ander toestel. */
   const refresh = useCallback(async () => {
@@ -302,7 +306,10 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         const s = sync.current;
         if (s) {
           // Alles wat al in de database staat, hoeft niet op dit toestel te blijven.
-          if (await s.flush()) await clearCache(s.accountId);
+          if (await s.flush()) {
+            await clearCache(s.accountId);
+            await s.forgetSteps();
+          }
           await deletePin(s.accountId).catch(() => {});
           await savePinLock(s.accountId, NO_PIN_LOCK).catch(() => {});
         }
@@ -316,7 +323,10 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         await removeAccount();
         const s = sync.current;
         s?.stop();
-        if (s) await clearCache(s.accountId);
+        if (s) {
+          await clearCache(s.accountId);
+          await s.forgetSteps();
+        }
       },
 
       addChild,
@@ -333,8 +343,10 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
 
       addSteps: (id, steps) => {
         if (steps <= 0) return;
+        const key = todayKey();
+        // De stapjes gaan naar de database op de telefoon en van daaruit naar Supabase (zie sync.ts).
+        sync.current?.addSteps(id, key, steps);
         updateChild(id, (c) => {
-          const key = todayKey();
           const p = progressFor(c, c.activeStoryId);
           return {
             ...c,
