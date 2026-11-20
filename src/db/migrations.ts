@@ -78,4 +78,36 @@ export const MIGRATIONS: string[] = [
     PRIMARY KEY (kind_id, datum)
   );
   `,
+
+  // 4. Luistertijd en voortgang, op dezelfde manier als de stapjes: de app schrijft hierin en van
+  // hieruit gaan ze naar de tabellen luistertijd en voortgang in Supabase (zie luistertijd.ts,
+  // voortgang.ts en src/state/sync.ts).
+  `
+  -- Seconden voorgelezen per kind per dag.
+  CREATE TABLE luistertijd (
+    kind_id TEXT NOT NULL,                         -- account_id in Supabase, als tekst
+    datum TEXT NOT NULL,                           -- YYYY-MM-DD, de datum op de telefoon
+    seconden INTEGER NOT NULL DEFAULT 0 CHECK (seconden >= 0),
+    verstuurd INTEGER NOT NULL DEFAULT 0 CHECK (verstuurd >= 0), -- het aantal dat al in Supabase staat
+    PRIMARY KEY (kind_id, datum)
+  );
+
+  -- Per kind en verhaal: waar het kind is, zoals de tabel voortgang in Supabase (één rij per verhaal).
+  CREATE TABLE voortgang (
+    kind_id TEXT NOT NULL,
+    boek TEXT NOT NULL,                            -- code van het audioboek, zoals in audioboeken.ts
+    hoofdstuk INTEGER NOT NULL DEFAULT 0 CHECK (hoofdstuk >= 0), -- het hoofdstuk dat als volgende wordt voorgelezen
+    gespaarde_stappen INTEGER NOT NULL DEFAULT 0 CHECK (gespaarde_stappen >= 0),
+    uitgeluisterd INTEGER NOT NULL DEFAULT 0 CHECK (uitgeluisterd IN (0, 1)),
+    sticker_op TEXT,                               -- wanneer het kind de sticker kreeg (ISO); leeg = geen sticker
+    -- Telt op bij elke wijziging op dit toestel. 'verstuurd' is de wijziging die in Supabase staat;
+    -- verschillen ze, dan moet de rij nog verstuurd worden.
+    wijziging INTEGER NOT NULL DEFAULT 0,
+    verstuurd INTEGER NOT NULL DEFAULT 0,
+    -- Of sticker_op al in Supabase staat. Alleen een nieuwe sticker stuurt zijn datum mee, zodat de
+    -- datum in Supabase blijft zoals hij was.
+    sticker_verstuurd INTEGER NOT NULL DEFAULT 0 CHECK (sticker_verstuurd IN (0, 1)),
+    PRIMARY KEY (kind_id, boek)
+  );
+  `,
 ];

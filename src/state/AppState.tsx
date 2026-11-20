@@ -162,7 +162,8 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   const pinLockRef = useRef<PinLock>(NO_PIN_LOCK);
   // Houdt de gegevens van de ingelogde ouder gelijk met de database.
   const sync = useRef<Sync | null>(null);
-  // De database op de telefoon (SQLite, zie src/db/LocalDatabase.tsx); daarin staan onder meer de stapjes.
+  // De database op de telefoon (SQLite, zie src/db/LocalDatabase.tsx); daarin staan onder meer de
+  // stapjes, de luistertijd en de voortgang.
   const db = useSQLiteContext();
 
   const updatePinLock = useCallback((accountId: string, lock: PinLock) => {
@@ -184,7 +185,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     ]);
     const empty: State = { parentName: acc.parentName || null, children: [] };
     const s = new Sync(acc.id, cache ?? { state: empty, remote: empty }, db);
-    await s.loadSteps().catch((e: unknown) => console.warn('[stappen]', e));
+    await s.loadLocal().catch((e: unknown) => console.warn('[database op de telefoon]', e));
     let shown = s.state;
     if (fromServer || !cache) {
       try {
@@ -308,7 +309,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
           // Alles wat al in de database staat, hoeft niet op dit toestel te blijven.
           if (await s.flush()) {
             await clearCache(s.accountId);
-            await s.forgetSteps();
+            await s.forgetLocal();
           }
           await deletePin(s.accountId).catch(() => {});
           await savePinLock(s.accountId, NO_PIN_LOCK).catch(() => {});
@@ -325,7 +326,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         s?.stop();
         if (s) {
           await clearCache(s.accountId);
-          await s.forgetSteps();
+          await s.forgetLocal();
         }
       },
 
@@ -359,10 +360,10 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
 
       addListened: (id, seconds) => {
         if (seconds <= 0) return;
-        updateChild(id, (c) => {
-          const key = todayKey();
-          return { ...c, listened: { ...c.listened, [key]: (c.listened[key] ?? 0) + seconds } };
-        });
+        const key = todayKey();
+        // De luistertijd gaat naar de database op de telefoon en van daaruit naar Supabase (zie sync.ts).
+        sync.current?.addListened(id, key, seconds);
+        updateChild(id, (c) => ({ ...c, listened: { ...c.listened, [key]: (c.listened[key] ?? 0) + seconds } }));
       },
 
       markUnlockSeen: (id, storyId) =>

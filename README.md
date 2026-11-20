@@ -83,7 +83,9 @@ Een ouder ziet en wijzigt alleen het eigen account en de gegevens van de eigen k
 
 **Hoe de app synchroniseert** (`src/state/sync.ts` en `src/state/database.ts`): de app werkt met een kopie op het toestel, zodat lopen en luisteren ook zonder internet doorgaan. Wijzigingen worden een paar seconden verzameld en dan verstuurd; lukt dat niet, dan probeert de app het na een halve minuut opnieuw, en ook als de app naar de achtergrond gaat. Terug op de voorgrond haalt de app de nieuwste gegevens op. Voor een kind toevoegen of verwijderen en voor inloggen is wel internet nodig. Lopen met hetzelfde kind op twee telefoons tegelijk telt niet op: de telefoon die als laatste verstuurt, bepaalt het aantal stapjes van die dag.
 
-**De stapjes** gaan via de database op de telefoon: de stappenteller schrijft ze in de SQLite-tabel `stappen` (`src/db/stappen.ts`), en van daaruit gaan ze naar de tabel `stappen` in Supabase. Per dag onthoudt de telefoon hoeveel stapjes er al in Supabase staan, dus alleen wat nog ontbreekt wordt verstuurd. Stapjes van een ander toestel komen bij het ophalen in dezelfde tabel. De rest (voortgang, instellingen, luistertijd) staat als kopie in AsyncStorage (`src/state/storage.ts`).
+**De stapjes** gaan via de database op de telefoon: de stappenteller schrijft ze in de SQLite-tabel `stappen` (`src/db/stappen.ts`), en van daaruit gaan ze naar de tabel `stappen` in Supabase. Per dag onthoudt de telefoon hoeveel stapjes er al in Supabase staan, dus alleen wat nog ontbreekt wordt verstuurd. Stapjes van een ander toestel komen bij het ophalen in dezelfde tabel.
+
+**De luistertijd en de voortgang** (hoofdstuk, gespaarde stapjes, uitgeluisterd en stickers) gaan op dezelfde manier: via de SQLite-tabellen `luistertijd` (`src/db/luistertijd.ts`) en `voortgang` (`src/db/voortgang.ts`) naar de gelijknamige tabellen in Supabase. De voortgang telt niet op maar wordt vervangen; daarom houdt de telefoon per verhaal bij welke wijziging al in Supabase staat. Een sticker stuurt zijn datum maar één keer mee, zodat de datum in Supabase blijft zoals hij was. De rest (instellingen, naam, ontgrendelde verhalen) staat als kopie in AsyncStorage (`src/state/storage.ts`).
 
 ## TestFlight
 
@@ -181,6 +183,8 @@ De audioboeken staan in een SQLite-database op de telefoon (`expo-sqlite`), niet
 | `src/db/migrations.ts` | de opbouw van de database (tabellen) |
 | `src/db/local.ts` | wat de app bij het opstarten doet |
 | `src/db/stappen.ts` | de stapjes per kind per dag, voordat ze naar Supabase gaan (zie Database) |
+| `src/db/luistertijd.ts` | de luistertijd per kind per dag, voordat hij naar Supabase gaat (zie Database) |
+| `src/db/voortgang.ts` | de voortgang en stickers per kind per verhaal, voordat ze naar Supabase gaan (zie Database) |
 | `src/db/audiobestanden.ts` | welke audiobestanden gedownload zijn, en de luisterpositie (wordt nog niet gebruikt) |
 
 **Een boek toevoegen of een tekst aanpassen** doe je in `src/db/audioboeken.ts`. Elk hoofdstuk heeft:

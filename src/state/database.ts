@@ -1,7 +1,9 @@
 import { FunctionsFetchError } from '@supabase/supabase-js';
 import { avatars, AvatarKey } from '@/data/images';
 import { stories } from '@/data/stories';
+import type { LuisterRij } from '@/db/luistertijd';
 import type { StapRij } from '@/db/stappen';
+import type { VoortgangRij as LokaleVoortgangRij } from '@/db/voortgang';
 import { AccountError, OFFLINE } from './accounts';
 import type { Child, ChildSettings, State, StoryProgress } from './AppState';
 import { supabase } from './supabase';
@@ -91,8 +93,14 @@ function groupBy<T extends { kind_id: number }>(rows: T[]) {
 
 const isAvatar = (v: string | null): v is AvatarKey => !!v && v in avatars;
 
+/**
+ * Wat loadRemote teruggeeft: de gegevens zoals de app ze laat zien, en per kind (id) per verhaal
+ * (code) wanneer de sticker is verdiend. Die datum bewaart de telefoon in SQLite (src/db/voortgang.ts).
+ */
+export type Remote = { state: State; stickerOp: Record<string, Record<string, string>> };
+
 /** Laadt de ouder en al zijn kinderen uit de database. `authId` is de id van de Supabase-gebruiker. */
-export async function loadRemote(authId: string): Promise<State> {
+export async function loadRemote(authId: string): Promise<Remote> {
   const [ouderRes, b] = await Promise.all([
     supabase.from('account').select('account_id, naam').eq('auth_id', authId).eq('rol', 'ouder').maybeSingle(),
     boeken(),
@@ -124,6 +132,7 @@ export async function loadRemote(authId: string): Promise<State> {
   const ontgrendeldVan = groupBy(ontgrendeld);
   const voortgangVan = groupBy(voortgang);
 
+  const stickerOp: Remote['stickerOp'] = {};
   const children = links.map((l): Child => {
     const kind = l.kind!;
     const days = Object.fromEntries(stappenVan(l.kind_id).map((r) => [r.datum, r.aantal]));
@@ -135,6 +144,7 @@ export async function loadRemote(authId: string): Promise<State> {
       progress[code] = { chapter: r.hoofdstuk, bank: r.gespaarde_stappen, done: r.uitgeluisterd };
       if (r.sticker_op) stickers.push({ code, op: r.sticker_op });
     }
+    stickerOp[String(l.kind_id)] = Object.fromEntries(stickers.map((s) => [s.code, s.op]));
     return {
       id: String(l.kind_id),
       name: kind.naam,
@@ -150,22 +160,17 @@ export async function loadRemote(authId: string): Promise<State> {
     };
   });
 
-  return { parentName: ouder.naam, children };
+  return { state: { parentName: ouder.naam, children }, stickerOp };
 }
 
 const sameSettings = (a: ChildSettings, b: ChildSettings) =>
   a.dailyGoal === b.dailyGoal && a.balanceTasks === b.balanceTasks && a.fastTasks === b.fastTasks;
 
-const sameProgress = (a?: StoryProgress, b?: StoryProgress) =>
-  a?.chapter === b?.chapter && a?.bank === b?.bank && a?.done === b?.done;
-
-const changedKeys = (before: Record<string, number>, after: Record<string, number>) =>
-  Object.keys(after).filter((k) => after[k] !== before[k]);
-
 /**
  * Stuurt alles wat tussen `prev` (wat de database al heeft) en `next` is veranderd naar de database.
  * Elke schrijfactie zet een eindwaarde neer, dus nog een keer proberen na een fout kan geen kwaad.
- * De stapjes gaan niet hiermee, maar met pushSteps, vanuit de database op de telefoon.
+ * De stapjes, de luistertijd en de voortgang gaan niet hiermee, maar met pushSteps, pushLuistertijd
+ * en pushVoortgang, vanuit de database op de telefoon.
  */
 export async function pushChanges(prev: State, next: State): Promise<void> {
   if (prev === next) return;
@@ -196,9 +201,6 @@ export async function pushChanges(prev: State, next: State): Promise<void> {
       );
     }
 
-    const luisteren = changedKeys(old.listened, c.listened).map((datum) => ({ kind_id, datum, seconden: c.listened[datum] }));
-    if (luisteren.length) writes.push(supabase.from('luistertijd').upsert(luisteren, { onConflict: 'kind_id,datum' }));
-
     const ontgrendeld = c.seenUnlocks
       .filter((code) => !old.seenUnlocks.includes(code))
       .flatMap((code) => b.boekId.get(code) ?? [])
@@ -207,26 +209,6 @@ export async function pushChanges(prev: State, next: State): Promise<void> {
       writes.push(supabase.from('ontgrendeling').upsert(ontgrendeld, { onConflict: 'kind_id,boek_id', ignoreDuplicates: true }));
     }
 
-    // Eén rij per verhaal. sticker_op wordt alleen meegestuurd als de sticker nieuw is, zodat de oude datum blijft staan.
-    for (const code of new Set([...Object.keys(c.progress), ...c.stickers])) {
-      const boek_id = b.boekId.get(code);
-      const newSticker = c.stickers.includes(code) && !old.stickers.includes(code);
-      if (boek_id === undefined || (!newSticker && sameProgress(old.progress[code], c.progress[code]))) continue;
-      const p = c.progress[code] ?? { chapter: 0, bank: 0, done: false };
-      writes.push(
-        supabase.from('voortgang').upsert(
-          {
-            kind_id,
-            boek_id,
-            hoofdstuk: p.chapter,
-            gespaarde_stappen: p.bank,
-            uitgeluisterd: p.done,
-            ...(newSticker ? { sticker_op: new Date().toISOString() } : {}),
-          },
-          { onConflict: 'kind_id,boek_id' },
-        ),
-      );
-    }
   }
 
   const results = await Promise.all(writes);
@@ -244,6 +226,47 @@ export async function pushSteps(rows: StapRij[]) {
     const { error } = await supabase.from('stappen').upsert(stappen, { onConflict: 'kind_id,datum' });
     if (error) fail(error, 'De stapjes konden niet worden opgeslagen.');
   }
+}
+
+/**
+ * Stuurt luistertijd uit de database op de telefoon (src/db/luistertijd.ts) naar de tabel luistertijd.
+ * Net als bij de stapjes vervangt het aantal wat er voor die dag staat.
+ */
+export async function pushLuistertijd(rows: LuisterRij[]) {
+  for (let from = 0; from < rows.length; from += PAGE) {
+    const luisteren = rows.slice(from, from + PAGE).map((r) => ({ kind_id: Number(r.kind_id), datum: r.datum, seconden: r.seconden }));
+    const { error } = await supabase.from('luistertijd').upsert(luisteren, { onConflict: 'kind_id,datum' });
+    if (error) fail(error, 'De luistertijd kon niet worden opgeslagen.');
+  }
+}
+
+/**
+ * Stuurt voortgang uit de database op de telefoon (src/db/voortgang.ts) naar de tabel voortgang, één
+ * rij per kind en verhaal. sticker_op gaat alleen mee als de sticker nog niet in Supabase staat, zodat
+ * de oude datum blijft staan. Geeft de rijen terug die verstuurd zijn: een verhaal dat niet in de
+ * tabel audioboek staat, kan niet worden bewaard en blijft op de telefoon.
+ */
+export async function pushVoortgang(rows: LokaleVoortgangRij[]): Promise<LokaleVoortgangRij[]> {
+  const b = await boeken();
+  const bekend = rows.filter((r) => b.boekId.has(r.boek));
+  const naarSupabase = (r: LokaleVoortgangRij) => ({
+    kind_id: Number(r.kind_id),
+    boek_id: b.boekId.get(r.boek)!,
+    hoofdstuk: r.hoofdstuk,
+    gespaarde_stappen: r.gespaarde_stappen,
+    uitgeluisterd: r.uitgeluisterd === 1,
+  });
+  // In twee groepen, want rijen in één upsert moeten dezelfde kolommen hebben: een kolom die bij een
+  // rij ontbreekt, zou anders leeg worden gemaakt.
+  const metSticker = bekend.filter((r) => r.sticker_op && !r.sticker_verstuurd).map((r) => ({ ...naarSupabase(r), sticker_op: r.sticker_op }));
+  const zonderSticker = bekend.filter((r) => !(r.sticker_op && !r.sticker_verstuurd)).map(naarSupabase);
+  for (const groep of [metSticker, zonderSticker]) {
+    for (let from = 0; from < groep.length; from += PAGE) {
+      const { error } = await supabase.from('voortgang').upsert(groep.slice(from, from + PAGE), { onConflict: 'kind_id,boek_id' });
+      if (error) fail(error, 'De voortgang kon niet worden opgeslagen.');
+    }
+  }
+  return bekend;
 }
 
 /**
