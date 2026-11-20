@@ -17,6 +17,7 @@ function useTabPress({ state, emitter, navigateToTab }: BottomTabBarProps) {
 const PARENT_TABS: Record<string, { label: string; icon: GlyphName }> = {
   index: { label: 'Vandaag', icon: 'house-22' },
   verhalen: { label: 'Verhalen', icon: 'book-open-22' },
+  locatie: { label: 'Locatie', icon: 'map-pin-22' },
   overzicht: { label: 'Ouders', icon: 'lock-22' },
 };
 

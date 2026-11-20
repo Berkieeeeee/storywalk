@@ -109,7 +109,7 @@ De schermen gebruiken NativeWind 4 met Tailwind CSS 3. Gebruik `className`-utili
 | Requirement | Waar |
 | --- | --- |
 | Accountsysteem | `src/app/registreren.tsx` en `src/app/inloggen.tsx`: ouder registreert met naam, e-mailadres en wachtwoord, maakt daarna een eerste kindprofiel (`src/app/eerste-kind.tsx`) en kiest een pincode (`src/app/pincode.tsx`), en logt daarna in en uit. Accounts lopen via Supabase Auth (`src/state/accounts.ts`, zie Database) |
-| Ouderlijk toezicht | 'Voor ouders' en de pincode openen de ouderomgeving (`src/app/ouder/(tabs)/`): Vandaag, Verhalen en het ouderoverzicht met stapjes, luistertijd en dagdoel. Daaronder `src/app/ouder/kind.tsx` (profiel, opdrachten, kinderen toevoegen en verwijderen) en `src/app/ouder/toezicht.tsx` (oudercode wijzigen, luistertijd, privacy, uitloggen en account verwijderen). Afgeschermde schermen en de beveiliging van de ouderomgeving: zie Beveiliging |
+| Ouderlijk toezicht | 'Voor ouders' en de pincode openen de ouderomgeving (`src/app/ouder/(tabs)/`): Vandaag, Verhalen, Locatie (een kaart, zie Locatie) en het ouderoverzicht met stapjes, luistertijd en dagdoel. Daaronder `src/app/ouder/kind.tsx` (profiel, opdrachten, kinderen toevoegen en verwijderen) en `src/app/ouder/toezicht.tsx` (oudercode wijzigen, luistertijd, privacy, uitloggen en account verwijderen). Afgeschermde schermen en de beveiliging van de ouderomgeving: zie Beveiliging |
 | Gebruiksvriendelijke interface | Een eigen kindportaal (`src/app/kind/[id]/(tabs)/`) met grote plaatjes: het avonturenpad, een stickerboek en de schatten (3D-modellen), en een tabbalk met plaatjes in plaats van woorden. Voetjes in plaats van getallen en voorleesknoppen voor kinderen die nog niet lezen |
 | Audioboeken afspelen | `src/app/kind/[id]/luisteren.tsx`: luisterboekspeler met pauze, 15 seconden terug of vooruit en een hoofdstukkenlijst. Voorlezen gaat met `expo-speech` in het Nederlands (`src/hooks/useReader.ts`) |
 | Voortgang bijhouden | `src/state/AppState.tsx`: hoofdstuk per verhaal, stapjes en luistertijd per dag en stickers, per account opgeslagen in Supabase (`src/state/database.ts`) met een kopie op het toestel |
@@ -126,7 +126,7 @@ Welkom ── Account maken (naam, e-mailadres en wachtwoord) ──┐
                                                                    niets ──> Wie gaat er lopen?
 
 Wie gaat er lopen? ── kind ──> KINDPORTAAL   tabbalk: Avontuur | Stickers | Schatten
-                   ── Voor ouders ──> pincode ──> OUDEROMGEVING   tabbalk: Vandaag | Verhalen | Ouders
+                   ── Voor ouders ──> pincode ──> OUDEROMGEVING   tabbalk: Vandaag | Verhalen | Locatie | Ouders
                                       pincode vergeten ──> wachtwoord van het account ──> nieuwe pincode
 
 Kindportaal
@@ -139,6 +139,7 @@ Kindportaal
 Ouderomgeving
   Vandaag    stapjes en luisterverhaal van het gekozen kind, Luister verder ──> Luisterboek
   Verhalen   Luisteren ──> Luisterboek
+  Locatie    kaart voor een wandeling (locatie en route komen nog)
   Ouders     overzicht ──> Kindaccount beheren (ook kind verwijderen) / Ouderlijk toezicht (uitloggen, account verwijderen)
   figuurtje rechtsboven ──> ander kind bekijken
   slotje ──> vergrendelen, terug naar Wie gaat er lopen?
@@ -159,9 +160,9 @@ src/
     kind/              kind kiezen
       [id]/(tabs)/     kindportaal: avonturenpad, stickerboek en schatten
       [id]/            loopmodus, opdracht, beloning, nieuw verhaal, luisterboek
-    ouder/(tabs)/      ouderomgeving: Vandaag, Verhalen, ouderoverzicht
+    ouder/(tabs)/      ouderomgeving: Vandaag, Verhalen, Locatie, ouderoverzicht
     ouder/             kindaccount, ouderlijk toezicht
-  components/          knoppen, invulvelden, iconen, tabbalk, pincode en ouderonderdelen
+  components/          knoppen, invulvelden, iconen, tabbalk, pincode, kaart en ouderonderdelen
   data/                verhalen (vorm en hulpfuncties), illustraties en datums
   db/                  database op de telefoon (SQLite): audioboeken, stapjes en opbouw (zie Audioboeken)
   hooks/               stappenteller en voorlezen
@@ -222,6 +223,28 @@ Eenmalig instellen:
 3. Deploy de functie: `npx supabase functions deploy audiobestand-sas-url --no-verify-jwt --project-ref <project-id>`. `--no-verify-jwt` is nodig omdat de functie de login zelf controleert; zo werkt hij ook met de nieuwe API keys. In het dashboard kan het ook: zet daar beide bestanden neer en zet 'Verify JWT' uit.
 
 Het downloaden zelf (`expo-file-system`, bijhouden in de SQLite-tabel `audiobestand`) en het afspelen van de bestanden (`expo-audio`) zijn nog niet gebouwd. Tot dan leest de voorleesstem de teksten voor.
+
+## Locatie
+
+Het Locatie-scherm in de ouderomgeving (`src/app/ouder/(tabs)/locatie.tsx`) laat een kaart zien voor een wandeling samen met het kind. De kaart zelf staat in `src/components/Kaart.tsx` en gebruikt `react-native-maps`: Apple Maps op de iPhone, en Google Maps in de kleuren van het ontwerp op Android. In de browser werkt `react-native-maps` niet; daar staat een ingesloten kaart van OpenStreetMap (`src/components/Kaart.web.tsx`).
+
+**Nog niet gebouwd: de locatie en de route.** De kaart tekent ze al zodra het scherm ze meegeeft:
+
+| Prop | Wat de kaart ermee doet |
+| --- | --- |
+| `gebied` | het stuk kaart dat je ziet. Verandert het, dan schuift de kaart mee. Nu staat hier `VONDELPARK` |
+| `plaats` | de naam in het balkje onderaan. Nu staat hier 'Vondelpark, Amsterdam' |
+| `positie` | een stip met 'Je bent hier'. De knop rechtsonder gaat hierheen (zonder positie: terug naar `gebied`) |
+| `bestemming` | een oranje speld |
+| `route` | een oranje lijn langs de punten. Bij een nieuwe route zoomt de kaart zo dat hij er helemaal op past |
+
+Een punt is `{ latitude, longitude }`. `expo-location` zit al in de app. Vraag eerst toestemming (`requestForegroundPermissionsAsync`) en zet de uitleg voor die vraag bij de plugin `expo-location` in `app.json`. Het blok "Waar wil je naartoe?" uit het ontwerp komt onder de kaart in `locatie.tsx`. De kaart wordt dan vanzelf kleiner.
+
+**Expo Go en eigen builds.** In Expo Go werkt de kaart zonder extra instellingen. Voor een eigen build (EAS, TestFlight) heeft Android een Google Maps API key nodig. Zet die bij de plugins in `app.json` als `["react-native-maps", { "androidGoogleMapsApiKey": "..." }]`. Beperk de sleutel in Google Cloud tot de Android-app `nl.storywalk.app`, want hij komt in de app terecht. De iPhone heeft geen sleutel nodig.
+
+**In de browser** toont de kaart één speld (`positie`, of anders `bestemming`) en geen route.
+
+Het scherm bewaart en verstuurt nu geen locaties. Gaat de app dat wel doen, vul dan ook Privacy aan.
 
 ## Illustraties
 
