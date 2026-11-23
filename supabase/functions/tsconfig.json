@@ -1,0 +1,17 @@
+{
+  // Alleen voor de editor: de Edge Functions draaien in Deno (op Supabase), niet in de app. Zonder dit
+  // bestand controleert VS Code ze als app-code en kent het Deno en 'npm:'-imports niet.
+  // Het tsconfig.json van de app slaat deze map over.
+  "compilerOptions": {
+    "strict": true,
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "lib": ["ES2022", "DOM"],
+    "types": [],
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "skipLibCheck": true
+  },
+  "include": ["**/*.ts"]
+}
