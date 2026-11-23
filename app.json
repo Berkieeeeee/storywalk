@@ -43,9 +43,12 @@
       [
         "expo-asset",
         {
-          "assets": ["./assets/models"]
+          "assets": [
+            "./assets/models"
+          ]
         }
-      ]
+      ],
+      "expo-status-bar"
     ],
     "experiments": {
       "typedRoutes": true

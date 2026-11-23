@@ -8,7 +8,7 @@ import { useApp } from '@/state/AppState';
 import { ParentChildContext } from '@/state/ChildId';
 import { plank } from '@/theme';
 
-// De ouderomgeving: eerst de pincode, daarna Vandaag, Verhalen en het ouderoverzicht. Wie de
+// De ouderomgeving: eerst de pincode, daarna Vandaag, Verhalen, Locatie en het ouderoverzicht. Wie de
 // ouderomgeving verlaat, moet de volgende keer opnieuw de pincode invullen (zie src/app/_layout.tsx).
 export default function Ouderomgeving() {
   const { state, parentUnlocked } = useApp();
@@ -27,6 +27,7 @@ export default function Ouderomgeving() {
       <Tabs tabBar={(props) => <TabBar {...props} />} screenOptions={{ headerShown: false, sceneStyle: { backgroundColor: plank.paper } }}>
         <Tabs.Screen name="index" options={{ title: 'Vandaag' }} />
         <Tabs.Screen name="verhalen" options={{ title: 'Verhalen' }} />
+        <Tabs.Screen name="locatie" options={{ title: 'Locatie' }} />
         <Tabs.Screen name="overzicht" options={{ title: 'Ouders' }} />
       </Tabs>
     </ParentChildContext.Provider>
