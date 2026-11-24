@@ -1,24 +1,8 @@
-// Supabase Edge Function: geeft een ingelogde ouder een tijdelijke link (SAS-URL) naar één
-// audiobestand in Azure Blob Storage. De sleutel van het opslagaccount staat alleen hier, als
-// secret in Supabase; de app krijgt hem nooit te zien. Zie README, Audiobestanden in Azure.
-//
-// Vraag:    POST { "boek": "grote-bos", "nummer": 0 } met de login van de ouder. supabase.functions.invoke
-//           stuurt die vanzelf mee (zie audiobestandUrl in src/state/database.ts).
-// Antwoord: { "url": "https://<account>.blob.core.windows.net/luisterboeken/grote-bos/0.mp3?sv=...",
-//             "verloopt_op": "2026-11-18T12:15:00.000Z" }
-//
-// Secrets (Supabase → Edge Functions → Secrets):
-//   AZURE_STORAGE_ACCOUNT    naam van het opslagaccount
-//   AZURE_STORAGE_KEY        een access key van dat account (Azure Portal → Security + networking → Access keys)
-//   AZURE_STORAGE_CONTAINER  optioneel; standaard 'luisterboeken'
+// Supabase Edge Function: geeft een ingelogde ouder een tijdelijke SAS-link voor één audio-item.
+// De bestandsnaam komt uit hoofdstuk_audio; de geheime sleutel voor get-sas-token blijft server-side.
 
 import { createClient } from 'npm:@supabase/supabase-js@2.119.0';
-import { blobSasUrl } from './sas.ts';
 
-/** Zo lang werkt een link: genoeg om het bestand te downloaden. Daarna vraagt de app een nieuwe. */
-const GELDIG_MINUTEN = 15;
-
-// Voor de app in de browser (om te ontwikkelen); de app op de telefoon heeft dit niet nodig.
 const CORS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
@@ -32,18 +16,18 @@ Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
   if (req.method !== 'POST') return antwoord(405, { fout: 'Gebruik POST.' });
 
-  const account = Deno.env.get('AZURE_STORAGE_ACCOUNT');
-  const sleutel = Deno.env.get('AZURE_STORAGE_KEY');
-  const container = Deno.env.get('AZURE_STORAGE_CONTAINER') || 'luisterboeken';
-  if (!account || !sleutel) {
-    console.error('AZURE_STORAGE_ACCOUNT of AZURE_STORAGE_KEY ontbreekt bij de secrets van deze functie.');
+  const projectUrl = Deno.env.get('SUPABASE_URL');
+  const anonKey = Deno.env.get('SUPABASE_ANON_KEY');
+  const tokenVoorSasFunctie = Deno.env.get('GET_SAS_TOKEN_AUTHORIZATION');
+  if (!projectUrl || !anonKey || !tokenVoorSasFunctie) {
+    console.error('SUPABASE_URL, SUPABASE_ANON_KEY of GET_SAS_TOKEN_AUTHORIZATION ontbreekt.');
     return antwoord(500, { fout: 'De audiobestanden zijn nog niet ingesteld.' });
   }
 
-  // Alleen voor een ingelogde ouder. De functie controleert de login zelf (deploy met --no-verify-jwt).
+  // De functie wordt gedeployed met --no-verify-jwt en controleert de ouderlogin zelf.
   const token = req.headers.get('Authorization')?.replace(/^Bearer\s+/i, '');
   if (!token) return antwoord(401, { fout: 'Niet ingelogd.' });
-  const supabase = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_ANON_KEY')!, {
+  const supabase = createClient(projectUrl, anonKey, {
     global: { headers: { Authorization: `Bearer ${token}` } },
     auth: { persistSession: false, autoRefreshToken: false },
   });
@@ -57,20 +41,92 @@ Deno.serve(async (req) => {
   } catch {
     return antwoord(400, { fout: 'Stuur JSON: { "boek": "<code>", "nummer": <hoofdstuk> }.' });
   }
-  // De code en het nummer komen in het pad van het bestand; alleen kleine letters, cijfers en '-'.
-  if (typeof boek !== 'string' || !/^[a-z0-9-]{1,64}$/.test(boek) || typeof nummer !== 'number' || !Number.isInteger(nummer) || nummer < 0 || nummer > 999) {
+  if (
+    typeof boek !== 'string' ||
+    !/^[a-z0-9-]{1,64}$/.test(boek) ||
+    typeof nummer !== 'number' ||
+    !Number.isInteger(nummer) ||
+    nummer < 0 ||
+    nummer > 999
+  ) {
     return antwoord(400, { fout: 'Ongeldig boek of hoofdstuk.' });
   }
 
-  // Alleen boeken die bestaan (de tabel audioboek, zie supabase/migrations).
-  const { data: rij, error } = await supabase.from('audioboek').select('code').eq('code', boek).maybeSingle();
-  if (error) {
-    console.error(error.message);
+  const { data: boekRij, error: boekFout } = await supabase
+    .from('audioboek')
+    .select('boek_id')
+    .eq('code', boek)
+    .maybeSingle();
+  if (boekFout) {
+    console.error(boekFout.message);
     return antwoord(500, { fout: 'Het audioboek kon niet worden gecontroleerd.' });
   }
-  if (!rij) return antwoord(404, { fout: `Onbekend audioboek: ${boek}.` });
+  if (!boekRij) return antwoord(404, { fout: `Onbekend audioboek: ${boek}.` });
 
-  const verlooptOp = new Date(Date.now() + GELDIG_MINUTEN * 60_000);
-  const url = await blobSasUrl({ account, sleutel, container, blob: `${boek}/${nummer}.mp3`, verlooptOp });
-  return antwoord(200, { url, verloopt_op: verlooptOp.toISOString() });
+  const { data: audio, error: audioFout } = await supabase
+    .from('hoofdstuk_audio')
+    .select('bestandsnaam')
+    .eq('boek_id', boekRij.boek_id)
+    .eq('nummer', nummer)
+    .maybeSingle();
+  if (audioFout) {
+    console.error(audioFout.message);
+    return antwoord(500, { fout: 'Het audiobestand kon niet worden gecontroleerd.' });
+  }
+  if (!audio) return antwoord(404, { fout: `Geen audiobestand voor ${boek}, hoofdstuk ${nummer}.` });
+  if (
+    typeof audio.bestandsnaam !== 'string' ||
+    audio.bestandsnaam.length > 256 ||
+    !/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(audio.bestandsnaam) ||
+    audio.bestandsnaam.split('/').some((deel) => !deel || deel === '.' || deel === '..')
+  ) {
+    console.error(`Ongeldige bestandsnaam in hoofdstuk_audio voor ${boek}, hoofdstuk ${nummer}.`);
+    return antwoord(500, { fout: 'De bestandsnaam van het audiobestand is ongeldig.' });
+  }
+
+  let sasResponse: Response;
+  try {
+    sasResponse = await fetch(`${projectUrl.replace(/\/$/, '')}/functions/v1/get-sas-token`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${tokenVoorSasFunctie}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fileName: audio.bestandsnaam }),
+    });
+  } catch (error) {
+    console.error('get-sas-token is niet bereikbaar:', error);
+    return antwoord(502, { fout: 'De tijdelijke downloadlink kon niet worden opgehaald.' });
+  }
+  if (!sasResponse.ok) {
+    console.error(`get-sas-token gaf HTTP ${sasResponse.status}.`);
+    return antwoord(502, { fout: 'De tijdelijke downloadlink kon niet worden opgehaald.' });
+  }
+
+  let sasData: unknown;
+  try {
+    sasData = await sasResponse.json();
+  } catch (error) {
+    console.error('get-sas-token gaf geen geldige JSON terug:', error);
+    return antwoord(502, { fout: 'De tijdelijke downloadlink was ongeldig.' });
+  }
+  if (!sasData || typeof sasData !== 'object' || !('sasUrl' in sasData) || typeof sasData.sasUrl !== 'string') {
+    console.error('get-sas-token antwoordde zonder sasUrl.');
+    return antwoord(502, { fout: 'De tijdelijke downloadlink was ongeldig.' });
+  }
+
+  let sasUrl: URL;
+  try {
+    sasUrl = new URL(sasData.sasUrl);
+  } catch {
+    return antwoord(502, { fout: 'De tijdelijke downloadlink was ongeldig.' });
+  }
+  const verlooptOp = sasUrl.searchParams.get('se');
+  if (
+    sasUrl.protocol !== 'https:' ||
+    !sasUrl.hostname.endsWith('.blob.core.windows.net') ||
+    !verlooptOp ||
+    !Number.isFinite(Date.parse(verlooptOp))
+  ) {
+    return antwoord(502, { fout: 'De tijdelijke downloadlink was ongeldig.' });
+  }
+
+  return antwoord(200, { url: sasUrl.toString(), verloopt_op: verlooptOp });
 });

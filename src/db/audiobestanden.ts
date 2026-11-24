@@ -10,6 +10,7 @@ export type Audiobestand = {
   boek: string;
   nummer: number;
   url: string;
+  audio_blob: Uint8Array | null;
   lokaal_pad: string | null;
   grootte_bytes: number | null;
   duur_seconden: number | null;
@@ -29,22 +30,28 @@ export type BoekDownloads = {
 export type Luisterpositie = { boek: string; nummer: number; positie_seconden: number; lokaal_pad: string | null };
 
 /**
- * Zet de audiobestanden van een boek klaar om te downloaden (status 'wachtend'). Staat een bestand
- * er al, dan blijft wat al gedownload is bewaard; alleen de url en de duur worden bijgewerkt.
+ * Registreert de stabiele blobnaam van elk audiobestand. Tijdelijke SAS-URL's worden niet bewaard.
+ * Een bestaande download blijft staan zolang de blobnaam niet is veranderd.
  */
 export async function slaAudiobestandenOp(
   db: SQLiteDatabase,
   boek: string,
-  bestanden: { nummer: number; url: string; duur_seconden?: number }[],
+  bestanden: { nummer: number; bestandsnaam: string; duur_seconden?: number }[],
 ) {
   await db.withTransactionAsync(async () => {
     for (const b of bestanden) {
       await db.runAsync(
         `INSERT INTO audiobestand (boek, nummer, url, duur_seconden) VALUES (?, ?, ?, ?)
-         ON CONFLICT (boek, nummer) DO UPDATE SET url = excluded.url, duur_seconden = excluded.duur_seconden`,
+         ON CONFLICT (boek, nummer) DO UPDATE SET
+           audio_blob = CASE WHEN url <> excluded.url THEN NULL ELSE audio_blob END,
+           grootte_bytes = CASE WHEN url <> excluded.url THEN NULL ELSE grootte_bytes END,
+           download_status = CASE WHEN url <> excluded.url THEN 'wachtend' ELSE download_status END,
+           gedownload_op = CASE WHEN url <> excluded.url THEN NULL ELSE gedownload_op END,
+           url = excluded.url,
+           duur_seconden = excluded.duur_seconden`,
         boek,
         b.nummer,
-        b.url,
+        b.bestandsnaam,
         b.duur_seconden ?? null,
       );
     }
@@ -61,13 +68,37 @@ export async function getDownloadOverzicht(db: SQLiteDatabase): Promise<BoekDown
   const rows = await db.getAllAsync<Omit<BoekDownloads, 'volledig_offline'>>(
     `SELECT boek,
             COUNT(*) AS aantal_bestanden,
-            SUM(download_status = 'klaar') AS aantal_gedownload,
+            SUM(download_status = 'klaar' AND audio_blob IS NOT NULL) AS aantal_gedownload,
             COALESCE(SUM(CASE WHEN download_status = 'klaar' THEN grootte_bytes END), 0) AS opslag_bytes
        FROM audiobestand
       GROUP BY boek
       ORDER BY boek`,
   );
   return rows.map((r) => ({ ...r, volledig_offline: r.aantal_gedownload === r.aantal_bestanden }));
+}
+
+/** Downloadstatus van één boek, zonder de mogelijk grote BLOBs uit SQLite te lezen. */
+export async function getBoekDownloadStatus(db: SQLiteDatabase, boek: string) {
+  const row = await db.getFirstAsync<{ aantal_bestanden: number; aantal_gedownload: number }>(
+    `SELECT COUNT(*) AS aantal_bestanden,
+            COALESCE(SUM(download_status = 'klaar' AND audio_blob IS NOT NULL), 0) AS aantal_gedownload
+       FROM audiobestand WHERE boek = ?`,
+    boek,
+  );
+  return {
+    aantal_bestanden: row?.aantal_bestanden ?? 0,
+    aantal_gedownload: row?.aantal_gedownload ?? 0,
+  };
+}
+
+/** Of één audiobestand volledig als BLOB op het toestel staat. */
+export async function isAudiobestandGedownload(db: SQLiteDatabase, boek: string, nummer: number) {
+  const row = await db.getFirstAsync<{ aanwezig: number }>(
+    "SELECT (download_status = 'klaar' AND audio_blob IS NOT NULL) AS aanwezig FROM audiobestand WHERE boek = ? AND nummer = ?",
+    boek,
+    nummer,
+  );
+  return row?.aanwezig === 1;
 }
 
 /** Bestanden die (opnieuw) gedownload moeten worden. */
@@ -81,14 +112,14 @@ export async function zetDownloadStatus(db: SQLiteDatabase, boek: string, nummer
   await db.runAsync('UPDATE audiobestand SET download_status = ? WHERE boek = ? AND nummer = ?', status, boek, nummer);
 }
 
-/** Aanroepen als een download gelukt is. */
-export async function markeerDownloadKlaar(db: SQLiteDatabase, boek: string, nummer: number, lokaalPad: string, grootteBytes: number) {
+/** Slaat de MP3-bytes als BLOB op nadat de download is geslaagd. */
+export async function markeerDownloadKlaar(db: SQLiteDatabase, boek: string, nummer: number, audio: Uint8Array) {
   await db.runAsync(
     `UPDATE audiobestand
-        SET download_status = 'klaar', lokaal_pad = ?, grootte_bytes = ?, gedownload_op = datetime('now')
+        SET download_status = 'klaar', audio_blob = ?, lokaal_pad = NULL, grootte_bytes = ?, gedownload_op = datetime('now')
       WHERE boek = ? AND nummer = ?`,
-    lokaalPad,
-    grootteBytes,
+    audio,
+    audio.byteLength,
     boek,
     nummer,
   );

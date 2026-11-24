@@ -46,7 +46,7 @@ export const MIGRATIONS: string[] = [
   CREATE TABLE audiobestand (
     boek TEXT NOT NULL,                            -- code van het audioboek
     nummer INTEGER NOT NULL CHECK (nummer >= 0),   -- nummer van het hoofdstuk
-    url TEXT NOT NULL,                             -- waar het bestand online staat
+    url TEXT NOT NULL,                             -- blijvend blobpad in Azure, zonder tijdelijke SAS-query
     lokaal_pad TEXT,                               -- waar het bestand op de telefoon staat, na het downloaden
     grootte_bytes INTEGER CHECK (grootte_bytes IS NULL OR grootte_bytes >= 0),
     duur_seconden INTEGER CHECK (duur_seconden IS NULL OR duur_seconden >= 0),
@@ -77,5 +77,10 @@ export const MIGRATIONS: string[] = [
     verstuurd INTEGER NOT NULL DEFAULT 0 CHECK (verstuurd >= 0), -- het aantal dat al in Supabase staat
     PRIMARY KEY (kind_id, datum)
   );
+  `,
+
+  // 4. De audiobytes zelf worden als BLOB op het toestel opgeslagen.
+  `
+  ALTER TABLE audiobestand ADD COLUMN audio_blob BLOB;
   `,
 ];

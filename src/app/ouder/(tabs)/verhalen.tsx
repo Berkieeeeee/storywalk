@@ -1,13 +1,17 @@
 import { router } from 'expo-router';
-import React, { useState } from 'react';
-import { Pressable, ScrollView, View } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { Alert, Pressable, ScrollView, View } from 'react-native';
+import { useSQLiteContext } from 'expo-sqlite';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Glyph } from '@/components/Glyph';
 import { Image } from '@/components/NativeWindImage';
 import { ChildHeader, NoChild } from '@/components/ouder';
 import { PillButton, T } from '@/components/plank';
 import { images } from '@/data/images';
+import { getBoekDownloadStatus } from '@/db/audiobestanden';
 import { chapterStart, clock, minutes, stories, Story, storySeconds } from '@/data/stories';
+import { downloadAudioboek } from '@/state/audioboekDownload';
+import type { DownloadVoortgang } from '@/state/audioboekDownload';
 import { Child, isUnlocked, progressFor, useApp } from '@/state/AppState';
 import { useParentChild } from '@/state/ChildId';
 import { plank } from '@/theme';
@@ -79,16 +83,66 @@ function FilterButton({ label, selected, onPress }: { label: string; selected: b
 
 function OpenStory({ child, story }: { child: Child; story: Story }) {
   const { setActiveStory, restartStory } = useApp();
+  const db = useSQLiteContext();
   const p = progressFor(child, story.id);
   const total = storySeconds(story);
   const position = p.done ? total : chapterStart(story, p.chapter);
   const started = position > 0;
+  const [downloading, setDownloading] = useState(false);
+  const [downloadState, setDownloadState] = useState({ aantal_bestanden: 0, aantal_gedownload: 0 });
+  const [downloadProgress, setDownloadProgress] = useState<DownloadVoortgang>({ klaar: 0, totaal: 0 });
+  const [downloadError, setDownloadError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    getBoekDownloadStatus(db, story.id)
+      .then((status) => {
+        if (active) setDownloadState(status);
+      })
+      .catch((error: unknown) => {
+        if (active) setDownloadError(error instanceof Error ? error.message : 'De downloadstatus kon niet worden geladen.');
+      });
+    return () => {
+      active = false;
+    };
+  }, [db, story.id]);
 
   const listen = () => {
     if (p.done) restartStory(child.id, story.id);
     else setActiveStory(child.id, story.id);
     router.push({ pathname: '/kind/[id]/luisteren', params: { id: child.id } });
   };
+
+  const download = async () => {
+    setDownloading(true);
+    setDownloadError(null);
+    setDownloadProgress({ klaar: 0, totaal: 0 });
+    try {
+      const result = await downloadAudioboek(db, story.id, setDownloadProgress);
+      setDownloadState({ aantal_bestanden: result.totaal, aantal_gedownload: result.klaar });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Het audioboek kon niet worden gedownload.';
+      setDownloadError(message);
+      Alert.alert('Download mislukt', message);
+      try {
+        setDownloadState(await getBoekDownloadStatus(db, story.id));
+      } catch (statusError) {
+        console.warn('[audioboek-download] De downloadstatus kon niet worden vernieuwd.', statusError);
+      }
+    } finally {
+      setDownloading(false);
+    }
+  };
+
+  const volledigGedownload =
+    downloadState.aantal_bestanden > 0 && downloadState.aantal_gedownload === downloadState.aantal_bestanden;
+  const downloadLabel = downloading
+    ? `${downloadProgress.klaar}/${downloadProgress.totaal || '…'}`
+    : volledigGedownload
+      ? 'Gedownload'
+      : downloadState.aantal_gedownload > 0
+        ? 'Verder downloaden'
+        : 'Download';
 
   return (
     <View className="gap-3 rounded-3xl bg-plank-card p-3.5">
@@ -103,10 +157,22 @@ function OpenStory({ child, story }: { child: Child; story: Story }) {
           </T>
           <View className="flex-row items-center gap-3">
             <PillButton label={p.done ? 'Opnieuw' : 'Luisteren'} icon="play-18" height={42} size={16} onPress={listen} />
-            <PillButton label={p.done ? 'Opnieuw' : ''} icon="arrow-circle-down" height={42} size={16} onPress={listen} />
+            <PillButton
+              label={downloadLabel}
+              icon="arrow-circle-down"
+              height={42}
+              size={14}
+              onPress={download}
+              disabled={downloading || volledigGedownload}
+            />
           </View>
         </View>
       </View>
+      {downloadError && (
+        <T size={12} color="#B3261E">
+          {downloadError}
+        </T>
+      )}
       <View className="flex-row items-center gap-2">
         <Glyph name="headphones-15" />
         <T size={13} color={plank.accent} className="flex-1">

@@ -1,4 +1,4 @@
-import { FunctionsFetchError } from '@supabase/supabase-js';
+import { FunctionsFetchError, FunctionsHttpError } from '@supabase/supabase-js';
 import { avatars, AvatarKey } from '@/data/images';
 import { stories } from '@/data/stories';
 import type { StapRij } from '@/db/stappen';
@@ -247,16 +247,55 @@ export async function pushSteps(rows: StapRij[]) {
 }
 
 /**
- * Een tijdelijke link (SAS-URL) om een audiobestand uit Azure Blob Storage te downloaden; hij werkt
- * 15 minuten. Sla hem niet op, maar vraag vlak voor elke download een nieuwe. De link komt van de
- * Edge Function in supabase/functions/audiobestand-sas-url.
+ * De audiobestanden van één boek in Supabase. De blobnaam is een blijvend pad, geen SAS-URL.
+ */
+export async function getAudiobestandenVoorBoek(boek: string): Promise<
+  { nummer: number; bestandsnaam: string; duur_seconden: number | null }[]
+> {
+  const b = await boeken();
+  const boekId = b.boekId.get(boek);
+  if (boekId === undefined) throw new AccountError(`Audioboek '${boek}' staat niet in Supabase.`);
+
+  const { data, error } = await supabase
+    .from('hoofdstuk_audio')
+    .select('nummer, bestandsnaam, duur_seconden')
+    .eq('boek_id', boekId)
+    .order('nummer');
+  if (error) fail(error, 'De audiobestanden konden niet worden opgehaald.');
+
+  const bestanden = (data ?? []) as { nummer: number; bestandsnaam: string; duur_seconden: number | null }[];
+  if (bestanden.length === 0) throw new AccountError(`Voor '${boek}' zijn nog geen audiobestanden ingesteld.`);
+  return bestanden;
+}
+
+/**
+ * Een tijdelijke SAS-link voor een audiobestand. De geldigheidsduur komt van get-sas-token;
+ * bewaar de link niet en vraag vlak voor elke download een nieuwe.
  */
 export async function audiobestandUrl(boek: string, nummer: number): Promise<{ url: string; verloopt_op: string }> {
   const { data, error } = await supabase.functions.invoke<{ url: string; verloopt_op: string }>('audiobestand-sas-url', {
     body: { boek, nummer },
   });
   if (error instanceof FunctionsFetchError) throw new AccountError(OFFLINE);
-  if (error || !data) fail({ message: error?.message ?? 'Geen antwoord van audiobestand-sas-url' }, 'Het audiobestand kon niet worden opgehaald.');
+  if (error instanceof FunctionsHttpError) {
+    let details: unknown;
+    try {
+      details = await error.context.json();
+    } catch {
+      details = null;
+    }
+    const message =
+      details && typeof details === 'object' && 'fout' in details && typeof details.fout === 'string'
+        ? details.fout
+        : null;
+    console.warn(`[database] audiobestand-sas-url gaf HTTP ${error.context.status}: ${message ?? error.message}`);
+    throw new AccountError(message ?? `De downloadlink kon niet worden gemaakt (HTTP ${error.context.status}).`);
+  }
+  if (error) fail(error, 'Het audiobestand kon niet worden opgehaald.');
+  if (!data || typeof data.url !== 'string' || typeof data.verloopt_op !== 'string') {
+    console.warn('[database] audiobestand-sas-url gaf geen geldige downloadlink terug.');
+    throw new AccountError('De downloadlink is ongeldig. Probeer het opnieuw.');
+  }
   return data;
 }
 

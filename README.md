@@ -76,6 +76,7 @@ De app gebruikt [Supabase](https://supabase.com). Eenmalig instellen:
 | `stappen` | stapjes per kind per dag |
 | `luistertijd` | seconden voorgelezen per kind per dag |
 | `audioboek` | welke verhalen er zijn; `code` is de code uit `src/db/audioboeken.ts`. De verhalen zelf staan in de database op de telefoon (zie Audioboeken) |
+| `hoofdstuk_audio` | per boek en hoofdstuk de Azure-blobnaam en optionele speelduur |
 | `ontgrendeling` | verhalen waarvoor het kind 'Hoera, een nieuw verhaal!' heeft gezien |
 | `voortgang` | per kind en verhaal het hoofdstuk, de gespaarde stapjes en wanneer de sticker is verdiend |
 
@@ -181,7 +182,7 @@ De audioboeken staan in een SQLite-database op de telefoon (`expo-sqlite`), niet
 | `src/db/migrations.ts` | de opbouw van de database (tabellen) |
 | `src/db/local.ts` | wat de app bij het opstarten doet |
 | `src/db/stappen.ts` | de stapjes per kind per dag, voordat ze naar Supabase gaan (zie Database) |
-| `src/db/audiobestanden.ts` | welke audiobestanden gedownload zijn, en de luisterpositie (wordt nog niet gebruikt) |
+| `src/db/audiobestanden.ts` | gedownloade audio als BLOB in SQLite, de downloadstatus en de luisterpositie |
 
 **Een boek toevoegen of een tekst aanpassen** doe je in `src/db/audioboeken.ts`. Elk hoofdstuk heeft:
 - een aantal stapjes dat het kind eerst moet lopen;
@@ -214,14 +215,19 @@ app ◀──────────────────── Azure Blob S
 
 **Indeling in Azure.** Eén container, standaard `luisterboeken`, zonder openbare toegang. Per hoofdstuk één bestand: `<code van het boek>/<nummer van het hoofdstuk>.mp3`, dus `grote-bos/0.mp3`, `grote-bos/1.mp3`, ... De code en de nummers zijn die uit `src/db/audioboeken.ts`.
 
-**De Edge Function** (`supabase/functions/audiobestand-sas-url/`) controleert of er een ouder is ingelogd en of het boek in de tabel `audioboek` staat. Daarna geeft hij een link terug die 15 minuten alleen lezen toestaat. In de app vraag je zo'n link met `audiobestandUrl(boek, nummer)` uit `src/state/database.ts`. Sla de link niet op, maar vraag vlak voor elke download een nieuwe.
+**Downloaden.** In de ouderomgeving staat bij elk ontgrendeld verhaal een downloadknop. De app haalt de bestandsnamen en hoofdstuknummers uit `hoofdstuk_audio`, vraagt per bestand een verse SAS-link op en slaat de MP3-bytes als BLOB op in de SQLite-database op het toestel. De tijdelijke link wordt niet bewaard.
+
+De Edge Function `audiobestand-sas-url` controleert de login van de ouder en haalt de bestandsnaam uit `hoofdstuk_audio`. Daarna roept hij de Supabase-functie `get-sas-token` aan. De sleutel daarvoor staat als secret `GET_SAS_TOKEN_AUTHORIZATION` bij `audiobestand-sas-url`; gebruik hiervoor een nieuwe sleutel, niet een sleutel die eerder is gedeeld. De sleutel komt nooit in de app.
+
+De SQL-migratie maakt `hoofdstuk_audio` aan en geeft alleen ingelogde gebruikers leesrechten. Draai `supabase/migrations/20261113120000_koppeling_app.sql` opnieuw in de SQL Editor om de tabel en rechten toe te passen. Deploy daarna `audiobestand-sas-url` met `--no-verify-jwt`; de functie controleert de ouderlogin zelf.
 
 Eenmalig instellen:
-1. Maak in Azure een opslagaccount met de container `luisterboeken` (access level Private). Kopieer onder Security + networking → Access keys de naam van het account en een key.
-2. Zet die in Supabase als secrets van de Edge Functions: `AZURE_STORAGE_ACCOUNT`, `AZURE_STORAGE_KEY`, en `AZURE_STORAGE_CONTAINER` als de container anders heet. Dat kan in het dashboard (Edge Functions → Secrets), of met `npx supabase secrets set AZURE_STORAGE_ACCOUNT=... AZURE_STORAGE_KEY=...`.
-3. Deploy de functie: `npx supabase functions deploy audiobestand-sas-url --no-verify-jwt --project-ref <project-id>`. `--no-verify-jwt` is nodig omdat de functie de login zelf controleert; zo werkt hij ook met de nieuwe API keys. In het dashboard kan het ook: zet daar beide bestanden neer en zet 'Verify JWT' uit.
+1. Maak in Azure een opslagaccount met de container `audiobooks` (access level Private). De bestandsnamen in `hoofdstuk_audio.bestandsnaam` moeten overeenkomen met de paden in die container.
+2. Stel de secrets voor `get-sas-token` in: `AZURE_STORAGE_ACCOUNT_NAME` en `AZURE_STORAGE_ACCOUNT_KEY`.
+3. Stel bij `audiobestand-sas-url` de secret `GET_SAS_TOKEN_AUTHORIZATION` in met de nieuwe Supabase secret key. Gebruik die sleutel uitsluitend server-side; zet hem nooit in de app.
+4. Deploy `audiobestand-sas-url`: `npx supabase functions deploy audiobestand-sas-url --no-verify-jwt --project-ref <project-id>`. `--no-verify-jwt` is nodig omdat de functie de ouderlogin zelf controleert.
 
-Het downloaden zelf (`expo-file-system`, bijhouden in de SQLite-tabel `audiobestand`) en het afspelen van de bestanden (`expo-audio`) zijn nog niet gebouwd. Tot dan leest de voorleesstem de teksten voor.
+Het downloaden naar SQLite is gebouwd. Het afspelen van de MP3-BLOBs in plaats van de huidige voorleesstem is nog niet gebouwd.
 
 ## Illustraties
 

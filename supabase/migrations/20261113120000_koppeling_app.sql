@@ -13,6 +13,7 @@
 --   luistertijd         seconden voorgelezen per kind per dag.
 --   audioboek           welke verhalen er zijn; `code` is de code uit src/db/audioboeken.ts. De
 --                       verhalen zelf (hoofdstukken, teksten) staan in de database op de telefoon.
+--   hoofdstuk_audio     blobnaam en speelduur van de audiobestanden per hoofdstuk.
 --   ontgrendeling       verhalen waarvoor het kind 'Hoera, een nieuw verhaal!' heeft gezien.
 --   voortgang           per kind en verhaal: hoofdstuk, gespaarde stapjes en de sticker.
 
@@ -126,6 +127,14 @@ create table if not exists public.voortgang (
   -- Wanneer het kind de sticker van dit verhaal kreeg. Blijft staan als het verhaal opnieuw begint.
   sticker_op timestamptz,
   unique (kind_id, boek_id)
+);
+
+create table if not exists public.hoofdstuk_audio (
+  boek_id integer not null references public.audioboek (boek_id) on delete cascade,
+  nummer integer not null check (nummer >= 0),
+  bestandsnaam text not null check (bestandsnaam <> ''),
+  duur_seconden integer check (duur_seconden is null or duur_seconden >= 0),
+  primary key (boek_id, nummer)
 );
 
 -- 5. De verhalen uit src/db/audioboeken.ts --------------------------------------------------
@@ -272,8 +281,10 @@ alter table public.luistertijd enable row level security;
 alter table public.audioboek enable row level security;
 alter table public.ontgrendeling enable row level security;
 alter table public.voortgang enable row level security;
+alter table public.hoofdstuk_audio enable row level security;
 
 grant select on public.audioboek to anon, authenticated;
+grant select on public.hoofdstuk_audio to authenticated;
 grant select on public.account, public.ouderlijk_toezicht to authenticated;
 grant select, insert, update, delete on public.stappen, public.luistertijd, public.ontgrendeling, public.voortgang to authenticated;
 grant usage, select on all sequences in schema public to authenticated;
@@ -287,6 +298,10 @@ grant update (dagdoel, balansopdrachten, snelle_opdrachten) on public.ouderlijk_
 drop policy if exists "iedereen leest audioboeken" on public.audioboek;
 create policy "iedereen leest audioboeken" on public.audioboek
   for select to anon, authenticated using (true);
+
+drop policy if exists "ingelogde ouder leest hoofdstuk audio" on public.hoofdstuk_audio;
+create policy "ingelogde ouder leest hoofdstuk audio" on public.hoofdstuk_audio
+  for select to authenticated using (true);
 
 drop policy if exists "ouder leest eigen account en kinderen" on public.account;
 create policy "ouder leest eigen account en kinderen" on public.account
@@ -342,9 +357,10 @@ begin
   for r in
     select tablename, policyname from pg_policies
     where schemaname = 'public'
-      and tablename in ('account', 'ouderlijk_toezicht', 'stappen', 'luistertijd', 'audioboek', 'ontgrendeling', 'voortgang')
+      and tablename in ('account', 'ouderlijk_toezicht', 'stappen', 'luistertijd', 'audioboek', 'ontgrendeling', 'voortgang', 'hoofdstuk_audio')
       and policyname not in (
         'iedereen leest audioboeken',
+        'ingelogde ouder leest hoofdstuk audio',
         'ouder leest eigen account en kinderen',
         'ouder wijzigt eigen account en kinderen',
         'ouder leest eigen toezicht',
