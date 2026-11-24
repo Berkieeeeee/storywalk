@@ -83,4 +83,18 @@ export const MIGRATIONS: string[] = [
   `
   ALTER TABLE audiobestand ADD COLUMN audio_blob BLOB;
   `,
+
+  // 5. Volledige audioboeken uit de backend, los van de hoofdstuk-audio van de bestaande verhalen.
+  `
+  CREATE TABLE gedownload_audioboek (
+    id TEXT PRIMARY KEY NOT NULL,
+    titel TEXT NOT NULL,
+    beschrijving TEXT NOT NULL,
+    bestandsnaam TEXT NOT NULL,
+    bestandstype TEXT NOT NULL,
+    grootte_bytes INTEGER NOT NULL CHECK (grootte_bytes >= 0),
+    audio_blob BLOB NOT NULL,
+    gedownload_op TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+  `,
 ];
