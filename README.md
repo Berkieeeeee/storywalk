@@ -59,33 +59,38 @@ De derde groep wordt niet met de hand bijgehouden: elk scherm dat niet in de eer
 
 **Op het toestel.** De login (de tokens van Supabase) en de pincode staan in de beveiligde opslag van de telefoon (`expo-secure-store`, zie `authStorage` in `src/state/storage.ts`). iOS bewaart die opslag ook als de app wordt verwijderd. Daarom wist de app bij de eerste start na installeren een achtergebleven login: wie de app verwijdert, is uitgelogd, en kan zo ook de wachttijd na foute pincodes niet omzeilen. In de browser bestaat de beveiligde opslag niet; daar staan ze in gewone opslag. De browser is alleen om te ontwikkelen (zie TestFlight).
 
-**In de database.** Row Level Security staat aan op elke tabel. Het migratiescript laat op de tabellen van de app alleen zijn eigen regels staan; regels die met de hand zijn gemaakt worden verwijderd, omdat één ruime regel de rest zou tenietdoen. De app gebruikt alleen de publishable key.
+**In de database.** Row Level Security staat aan op de tabellen met accountgegevens. De app gebruikt alleen de publishable key; accountwijzigingen lopen via de geauthenticeerde Edge Function, die de gebruiker valideert voordat hij de service-role key gebruikt. Die geheime key staat alleen in de Edge Function-runtime, nooit in de app.
 
 ## Database
 
 De app gebruikt [Supabase](https://supabase.com). Eenmalig instellen:
 
 1. Zet in `.env` de project-URL en de **publishable key** (Supabase → Project Settings → API Keys). Gebruik nooit de secret key in de app. `.env` staat niet in git; deel de waarden zelf met je team.
-2. Open in Supabase de SQL Editor, plak `supabase/migrations/20261113120000_koppeling_app.sql` en klik Run. Het script houdt de bestaande tabellen en gegevens, voegt toe wat ontbreekt en zet de beveiliging (Row Level Security) aan (zie Beveiliging). Wie zich al had geregistreerd, krijgt alsnog een ouderaccount. Nog een keer draaien kan geen kwaad, en is nodig als het script is aangepast. Zonder dit script kan niemand inloggen; de app meldt dan 'De database van StoryWalk is nog niet ingericht'.
-3. Start Expo opnieuw (`npx expo start -c`), zodat de waarden uit `.env` worden ingelezen.
+2. Voer in Supabase SQL Editor eerst `supabase/migrations/20261113120000_koppeling_app.sql` en daarna `supabase/migrations/20261125120000_backend_sync.sql` uit. De eerste richt de bestaande login in; de tweede maakt het UUID-datamodel, de RLS-regels en de gecontroleerde sync-/verwijderfuncties. Bestaande ouder- en kindgegevens worden naar het nieuwe model gekopieerd.
+3. Koppel de Supabase CLI aan het project en deploy de backendfuncties: `supabase functions deploy storywalk-sync` en `supabase functions deploy audiobestand-sas-url`. De functies valideren de gebruikerssessie voordat ze een server-only service-role key gebruiken.
+4. Start Expo opnieuw (`npx expo start -c`), zodat de waarden uit `.env` worden ingelezen.
 
 | Tabel | Wat erin staat |
 | --- | --- |
-| `account` | ouders en kinderen (`rol` is `ouder` of `kind`). Een ouder hoort via `auth_id` bij een Supabase-gebruiker, een kind heeft geen login |
-| `ouderlijk_toezicht` | welke ouder bij welk kind hoort, met het dagdoel en de soorten opdrachten |
-| `stappen` | stapjes per kind per dag |
-| `luistertijd` | seconden voorgelezen per kind per dag |
-| `audioboek` | welke verhalen er zijn; `code` is de code uit `src/db/audioboeken.ts`. De verhalen zelf staan in de database op de telefoon (zie Audioboeken) |
-| `ontgrendeling` | verhalen waarvoor het kind 'Hoera, een nieuw verhaal!' heeft gezien |
-| `voortgang` | per kind en verhaal het hoofdstuk, de gespaarde stapjes en wanneer de sticker is verdiend |
+| `parents` | ouderprofiel gekoppeld aan dezelfde UUID als Supabase Auth; de PIN blijft op het toestel en wordt niet als platte tekst gesynchroniseerd |
+| `children` | UUID-profielen met ouder, naam, stapjestotaal en instellingen |
+| `audiobooks` | boekmetadata en de code die de app aan lokale verhaalinhoud koppelt |
+| `audiobook_progress` | luister-/hoofdstukvoortgang per kind en boek |
+| `child_step_days`, `child_listening_days` | dagelijkse stapjes en luistertijd |
+| `child_audiobook_goals`, `rewards`, `child_rewards` | doelen en ontgrendelde beloningen |
+| `parents.app_state` | versie-gecontroleerde app-snapshot voor velden die niet in het oorspronkelijke schema stonden |
 
-Een ouder ziet en wijzigt alleen het eigen account en de gegevens van de eigen kinderen; zonder login is alleen de lijst met audioboeken te zien. Een ouderaccount wordt bij het registreren door de database zelf aangemaakt. Kinderen toevoegen en verwijderen, en een account verwijderen, gaat via de functies `voeg_kind_toe`, `verwijder_kind` en `verwijder_mijn_account`.
+De legacy-tabellen `account`, `ouderlijk_toezicht` en de overige tabellen blijven staan voor compatibiliteit met bestaande deployments; de nieuwe app gebruikt ze niet meer voor synchronisatie.
 
-**Hoe de app synchroniseert** (`src/state/sync.ts` en `src/state/database.ts`): de app werkt met een kopie op het toestel, zodat lopen en luisteren ook zonder internet doorgaan. Wijzigingen worden een paar seconden verzameld en dan verstuurd; lukt dat niet, dan probeert de app het na een halve minuut opnieuw, en ook als de app naar de achtergrond gaat. Terug op de voorgrond haalt de app de nieuwste gegevens op. Voor een kind toevoegen of verwijderen en voor inloggen is wel internet nodig. Lopen met hetzelfde kind op twee telefoons tegelijk telt niet op: de telefoon die als laatste verstuurt, bepaalt het aantal stapjes van die dag.
+De app controleert de bereikbaarheid van de geauthenticeerde backend. Online stuurt hij een complete DTO-snapshot naar `storywalk-sync`; de databasefunctie valideert de ouder en schrijft de profiel-/kindgegevens in één transactie. Revisienummers en een veldgewijze merge voorkomen dat twee apparaten elkaars niet-gerelateerde wijzigingen overschrijven. Accountverwijdering loopt via dezelfde Edge Function. De auth-login zelf blijft via Supabase Auth lopen.
 
+<<<<<<< Updated upstream
 **De stapjes** gaan via de database op de telefoon: de stappenteller schrijft ze in de SQLite-tabel `stappen` (`src/db/stappen.ts`), en van daaruit gaan ze naar de tabel `stappen` in Supabase. Per dag onthoudt de telefoon hoeveel stapjes er al in Supabase staan, dus alleen wat nog ontbreekt wordt verstuurd. Stapjes van een ander toestel komen bij het ophalen in dezelfde tabel.
 
 **De luistertijd en de voortgang** (hoofdstuk, gespaarde stapjes, uitgeluisterd en stickers) gaan op dezelfde manier: via de SQLite-tabellen `luistertijd` (`src/db/luistertijd.ts`) en `voortgang` (`src/db/voortgang.ts`) naar de gelijknamige tabellen in Supabase. De voortgang telt niet op maar wordt vervangen; daarom houdt de telefoon per verhaal bij welke wijziging al in Supabase staat. Een sticker stuurt zijn datum maar één keer mee, zodat de datum in Supabase blijft zoals hij was. De rest (instellingen, naam, ontgrendelde verhalen) staat als kopie in AsyncStorage (`src/state/storage.ts`).
+=======
+**Hoe offline werkt:** de actuele toestand, de laatste bekende servertoestand en relationele DTO-kopieën staan in SQLite (`sync_cache`, `local_*` en `stappen`). AsyncStorage wordt alleen nog gebruikt om een cache van een oudere versie eenmalig over te zetten, en voor niet-database instellingen zoals de login en de lokale PIN. Zonder verbinding blijven lopen, luisteren, kinderen toevoegen en verwijderen lokaal werken. Wijzigingen worden gebundeld en verstuurd zodra de backend weer bereikbaar is; mislukt dat, dan blijft de lokale kopie behouden en volgt een nieuwe poging. Gedownloade audiobestanden blijven bestanden in app-opslag; SQLite bewaart alleen de metadata en het lokale pad.
+>>>>>>> Stashed changes
 
 ## TestFlight
 
@@ -168,10 +173,10 @@ src/
   data/                verhalen (vorm en hulpfuncties), illustraties en datums
   db/                  database op de telefoon (SQLite): audioboeken, stapjes en opbouw (zie Audioboeken)
   hooks/               stappenteller en voorlezen
-  state/               app-status, accounts, database, synchronisatie en opslag op het toestel
+  state/               app-status, DTO's, accounts, database, synchronisatie en opslag op het toestel
   theme.ts             kleuren en lettertypes
 supabase/migrations/   tabellen, functies en beveiliging van de database
-supabase/functions/    Edge Functions: tijdelijke links naar de audiobestanden in Azure (zie Audiobestanden in Azure)
+supabase/functions/    Edge Functions: beveiligde gegevenssynchronisatie en tijdelijke Azure-links
 ```
 
 ## Audioboeken
@@ -188,12 +193,12 @@ De audioboeken staan in een SQLite-database op de telefoon (`expo-sqlite`), niet
 | `src/db/voortgang.ts` | de voortgang en stickers per kind per verhaal, voordat ze naar Supabase gaan (zie Database) |
 | `src/db/audiobestanden.ts` | welke audiobestanden gedownload zijn, en de luisterpositie (wordt nog niet gebruikt) |
 
-**Een boek toevoegen of een tekst aanpassen** doe je in `src/db/audioboeken.ts`. Elk hoofdstuk heeft:
+**Een boek toevoegen of een tekst aanpassen** doe je in `src/db/audioboeken.ts`. Zet de code en metadata ook in `audiobooks` in Supabase; de app-kopie bevat de hoofdstuktekst. Elk hoofdstuk heeft:
 - een aantal stapjes dat het kind eerst moet lopen;
 - een tekst die wordt voorgelezen;
 - eventueel een opdracht (`balans` of `snel`).
 
-Bij het opstarten ziet de app dat de lijst is veranderd en vervangt hij de oude in de database; een migratie is niet nodig. Zet een nieuw boek ook in de tabel `audioboek` in Supabase, met dezelfde `code`. Daar staat alleen de code en de titel, maar zonder die rij wordt de voortgang van het boek niet bewaard (de app meldt dat in de console).
+Bij het opstarten ziet de app dat de lijst is veranderd en vervangt hij de oude lokale inhoud; een migratie is niet nodig. Zonder de bijbehorende `audiobooks`-rij wordt de voortgang of Azure-download van het boek niet bewaard.
 
 Klopt er iets niet in de lijst, dan meldt de app dat bij het opstarten. Voorbeelden:
 - een omslag die niet in `src/data/images.ts` staat;
@@ -219,7 +224,7 @@ app ◀──────────────────── Azure Blob S
 
 **Indeling in Azure.** Eén container, standaard `luisterboeken`, zonder openbare toegang. Per hoofdstuk één bestand: `<code van het boek>/<nummer van het hoofdstuk>.mp3`, dus `grote-bos/0.mp3`, `grote-bos/1.mp3`, ... De code en de nummers zijn die uit `src/db/audioboeken.ts`.
 
-**De Edge Function** (`supabase/functions/audiobestand-sas-url/`) controleert of er een ouder is ingelogd en of het boek in de tabel `audioboek` staat. Daarna geeft hij een link terug die 15 minuten alleen lezen toestaat. In de app vraag je zo'n link met `audiobestandUrl(boek, nummer)` uit `src/state/database.ts`. Sla de link niet op, maar vraag vlak voor elke download een nieuwe.
+**De Edge Function** (`supabase/functions/audiobestand-sas-url/`) controleert of er een ouder is ingelogd en of het boek in `audiobooks` staat. Daarna geeft hij een link terug die 15 minuten alleen lezen toestaat. In de app vraag je zo'n link met `audiobestandUrl(boek, nummer)` uit `src/state/database.ts`. Sla de link niet op, maar vraag vlak voor elke download een nieuwe.
 
 Eenmalig instellen:
 1. Maak in Azure een opslagaccount met de container `luisterboeken` (access level Private). Kopieer onder Security + networking → Access keys de naam van het account en een key.
