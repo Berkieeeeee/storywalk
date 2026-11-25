@@ -1,8 +1,8 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 
 // De stapjes per kind per dag, in de database op de telefoon (zie migratie 3 in migrations.ts).
-// De stappenteller schrijft hierin; src/state/sync.ts stuurt van hieruit naar Supabase wat daar nog
-// niet staat, en zet hier de stapjes neer die van een ander toestel komen.
+// De stappenteller schrijft hierin; src/state/sync.ts zet de dagtotalen mee in de DTO die via de
+// Edge Function naar Supabase gaat, en slaat daar opgehaalde stapjes hier weer lokaal op.
 //
 // `aantal` is wat deze telefoon weet, `verstuurd` wat er in Supabase staat. Verschillen ze, dan moet
 // die dag nog verstuurd worden.
@@ -13,6 +13,19 @@ export type StapRij = { kind_id: string; datum: string; aantal: number };
 export type Dagen = Record<string, number>;
 
 const vraagtekens = (n: number) => Array.from({ length: n }, () => '?').join(', ');
+
+/** Generates a UUID-shaped local identifier without requiring a network request. */
+export async function nieuwLokaalId(db: SQLiteDatabase): Promise<string> {
+  const row = await db.getFirstAsync<{ id: string }>(
+    `SELECT lower(hex(randomblob(4))) || '-' ||
+            lower(hex(randomblob(2))) || '-' ||
+            lower(hex(randomblob(2))) || '-' ||
+            lower(hex(randomblob(2))) || '-' ||
+            lower(hex(randomblob(6))) AS id`,
+  );
+  if (!row?.id) throw new Error('SQLite kon geen lokaal id genereren.');
+  return row.id;
+}
 
 /** Telt nieuwe stapjes op bij die van een dag. */
 export async function telStappen(db: SQLiteDatabase, kindId: string, datum: string, aantal: number) {

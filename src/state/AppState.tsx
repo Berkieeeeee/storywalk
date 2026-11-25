@@ -4,8 +4,8 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import { AppState as RNAppState } from 'react-native';
 import type { AvatarKey } from '@/data/images';
 import { stories, Story } from '@/data/stories';
+import { nieuwLokaalId } from '@/db/stappen';
 import { Account, checkPassword, createAccount, currentAccount, onSignedOut, removeAccount, signIn, signOut } from './accounts';
-import { createChild, deleteChild } from './database';
 import { clearCache, deletePin, getPin, loadCache, loadPinLock, NO_PIN_LOCK, PinLock, savePinLock, setPin } from './storage';
 import { Sync } from './sync';
 
@@ -179,7 +179,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
    */
   const open = useCallback(async (acc: Account, fromServer: boolean, registered = false) => {
     const [cache, pin, lock] = await Promise.all([
-      loadCache(acc.id),
+      loadCache(db, acc.id),
       getPin(acc.id).catch(() => null),
       loadPinLock(acc.id).catch(() => NO_PIN_LOCK),
     ]);
@@ -261,14 +261,6 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     setState((s) => ({ ...s, children: s.children.map((c) => (c.id === id ? fn(c) : c)) }));
   }, []);
 
-  const addChild = useCallback(async (name: string, avatar: AvatarKey) => {
-    const id = await createChild(name, avatar);
-    const child = makeChild(id, name, avatar);
-    // In de database staat nu alleen de naam en het figuurtje; de rest gaat met de volgende synchronisatie mee.
-    sync.current?.addedChild({ ...child, activeStoryId: '', seenUnlocks: [] });
-    setState((s) => ({ ...s, children: [...s.children, child] }));
-  }, []);
-
   const value = useMemo<Ctx>(
     () => ({
       ready,
@@ -308,8 +300,13 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         if (s) {
           // Alles wat al in de database staat, hoeft niet op dit toestel te blijven.
           if (await s.flush()) {
+<<<<<<< Updated upstream
             await clearCache(s.accountId);
             await s.forgetLocal();
+=======
+            await clearCache(db, s.accountId);
+            await s.forgetSteps();
+>>>>>>> Stashed changes
           }
           await deletePin(s.accountId).catch(() => {});
           await savePinLock(s.accountId, NO_PIN_LOCK).catch(() => {});
@@ -325,15 +322,23 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         const s = sync.current;
         s?.stop();
         if (s) {
+<<<<<<< Updated upstream
           await clearCache(s.accountId);
           await s.forgetLocal();
+=======
+          await clearCache(db, s.accountId);
+          await s.forgetSteps();
+>>>>>>> Stashed changes
         }
       },
 
-      addChild,
+      addChild: async (name, avatar) => {
+        const id = await nieuwLokaalId(db);
+        const child = makeChild(id, name, avatar);
+        setState((s) => ({ ...s, children: [...s.children, child] }));
+      },
 
       removeChild: async (id) => {
-        await deleteChild(id);
         sync.current?.removedChild(id);
         setState((s) => ({ ...s, children: s.children.filter((c) => c.id !== id) }));
       },
@@ -408,7 +413,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         setHasPin(true);
       },
     }),
-    [ready, account, hasPin, justRegistered, state, parentUnlocked, pinLock, open, close, updateChild, addChild, updatePinLock],
+    [ready, account, hasPin, justRegistered, state, parentUnlocked, pinLock, open, close, updateChild, updatePinLock, db],
   );
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;

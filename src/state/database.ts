@@ -1,90 +1,45 @@
 import { FunctionsFetchError } from '@supabase/supabase-js';
+<<<<<<< Updated upstream
 import { avatars, AvatarKey } from '@/data/images';
 import { stories } from '@/data/stories';
 import type { LuisterRij } from '@/db/luistertijd';
 import type { StapRij } from '@/db/stappen';
 import type { VoortgangRij as LokaleVoortgangRij } from '@/db/voortgang';
+=======
+import type { AvatarKey } from '@/data/images';
+import type { SyncRequestDTO, SyncResponseDTO } from './dto';
+>>>>>>> Stashed changes
 import { AccountError, OFFLINE } from './accounts';
-import type { Child, ChildSettings, State, StoryProgress } from './AppState';
+import type { State } from './AppState';
 import { supabase } from './supabase';
 
-// Alles wat de app in Supabase leest en schrijft. De tabellen staan beschreven in
-// supabase/migrations. Een kind is een rij in `account` met rol 'kind'; in de app is
-// zijn id het account_id als tekst.
-
-const PAGE = 1000;
-
-type Toezicht = {
-  kind_id: number;
-  dagdoel: number;
-  balansopdrachten: boolean;
-  snelle_opdrachten: boolean;
-  kind: { naam: string; figuurtje: string | null; actief_boek_id: number | null } | null;
-};
-type DagRij = { kind_id: number; datum: string; aantal: number };
-type OntgrendelingRij = { kind_id: number; boek_id: number };
-type VoortgangRij = {
-  kind_id: number;
-  boek_id: number;
-  hoofdstuk: number;
-  gespaarde_stappen: number;
-  uitgeluisterd: boolean;
-  sticker_op: string | null;
-};
-
-// Tabel, kolom of functie bestaat niet: het script in supabase/migrations is nog niet (helemaal) uitgevoerd.
-const NOT_SET_UP = ['42P01', '42703', '42883', 'PGRST202', 'PGRST204', 'PGRST205'];
-
-function fail(error: { message: string; code?: string }, melding: string): never {
-  console.warn(`[database] ${error.message}`);
-  if (error.code && NOT_SET_UP.includes(error.code)) {
-    console.warn('[database] De database is nog niet ingericht. Voer supabase/migrations uit in de SQL Editor van Supabase (zie README, Database).');
-    throw new AccountError('De database van StoryWalk is nog niet ingericht. Voer eerst het script in supabase/migrations uit.');
-  }
-  const offline = /fetch|network|timeout/i.test(error.message);
-  throw new AccountError(offline ? OFFLINE : melding);
+function throwSyncError(error: { message: string; code?: string }, message: string): never {
+  console.warn(`[sync] ${error.code ?? 'error'}: ${error.message}`);
+  if (/fetch|network|timeout/i.test(error.message)) throw new AccountError(OFFLINE);
+  throw new AccountError(message);
 }
 
-// De verhalen zelf staan in de database op de telefoon (src/db/audioboeken.ts). In Supabase koppelt
-// de tabel audioboek alleen hun code aan een boek_id, zodat de voortgang bewaard kan worden.
-type Boeken = { boekId: Map<string, number>; code: Map<number, string> };
-let boekenCache: Boeken | null = null;
+const isAvatarKey = (avatar: string): avatar is AvatarKey => avatar === 'pip' || avatar === 'konijn';
 
-async function boeken(): Promise<Boeken> {
-  if (boekenCache) return boekenCache;
-  const { data, error } = await supabase.from('audioboek').select('boek_id, code');
-  if (error) fail(error, 'De verhalen konden niet worden geladen.');
-  const rows = (data ?? []) as { boek_id: number; code: string | null }[];
-  const result: Boeken = { boekId: new Map(), code: new Map() };
-  for (const r of rows) {
-    if (!r.code) continue;
-    result.boekId.set(r.code, r.boek_id);
-    result.code.set(r.boek_id, r.code);
-  }
-  const missing = stories.filter((s) => !result.boekId.has(s.id)).map((s) => s.id);
-  if (missing.length) console.warn(`[database] Niet in de tabel audioboek: ${missing.join(', ')}. De voortgang van deze verhalen wordt niet bewaard.`);
-  else boekenCache = result;
-  return result;
+async function requestSync(body: SyncRequestDTO): Promise<SyncResponseDTO> {
+  const { data, error } = await supabase.functions.invoke<SyncResponseDTO>('storywalk-sync', { body });
+  if (error instanceof FunctionsFetchError) throw new AccountError(OFFLINE);
+  if (error) throwSyncError(error, 'De gegevens konden niet worden gesynchroniseerd.');
+  if (!data || data.online !== true) throw new AccountError('De synchronisatie gaf geen geldig antwoord.');
+  return data;
 }
 
-/** Alle rijen van de kinderen, in stukken van 1000 (meer geeft Supabase niet in één keer). */
-async function perKind<T>(table: string, columns: string, kindIds: number[], order: string): Promise<T[]> {
-  if (kindIds.length === 0) return [];
-  const rows: T[] = [];
-  for (let from = 0; ; from += PAGE) {
-    const { data, error } = await supabase
-      .from(table)
-      .select(columns)
-      .in('kind_id', kindIds)
-      .order('kind_id')
-      .order(order)
-      .range(from, from + PAGE - 1);
-    if (error) fail(error, 'De gegevens konden niet worden geladen.');
-    rows.push(...((data ?? []) as T[]));
-    if (!data || data.length < PAGE) return rows;
+/** Reachability check against the authenticated backend, not just the device's network interface. */
+export async function checkBackendOnline(): Promise<boolean> {
+  try {
+    return (await requestSync({ action: 'ping' })).online;
+  } catch (error) {
+    if (error instanceof AccountError && error.message === OFFLINE) return false;
+    throw error;
   }
 }
 
+<<<<<<< Updated upstream
 function groupBy<T extends { kind_id: number }>(rows: T[]) {
   const map = new Map<number, T[]>();
   for (const r of rows) map.set(r.kind_id, [...(map.get(r.kind_id) ?? []), r]);
@@ -273,25 +228,36 @@ export async function pushVoortgang(rows: LokaleVoortgangRij[]): Promise<LokaleV
  * Een tijdelijke link (SAS-URL) om een audiobestand uit Azure Blob Storage te downloaden; hij werkt
  * 15 minuten. Sla hem niet op, maar vraag vlak voor elke download een nieuwe. De link komt van de
  * Edge Function in supabase/functions/audiobestand-sas-url.
+=======
+/** Loads the latest complete state from the backend using the signed-in Supabase session. */
+export async function loadRemote(_authId?: string): Promise<State> {
+  const response = await requestSync({ action: 'load' });
+  if (!response.state || !Array.isArray(response.state.children)) {
+    throw new AccountError('De server gaf ongeldige accountgegevens terug.');
+  }
+  const children = response.state.children.map((child) => {
+    if (!isAvatarKey(child.avatar)) {
+      throw new AccountError(`De server gaf een onbekend figuurtje terug voor ${child.name}.`);
+    }
+    return { ...child, avatar: child.avatar };
+  });
+  return { parentName: response.state.parentName, children };
+}
+
+/** Sends the complete local state to the authenticated backend for an atomic per-parent update. */
+export async function pushChanges(prev: State, next: State): Promise<void> {
+  await requestSync({ action: 'sync', base: prev, state: next });
+}
+
+/**
+ * Requests a short-lived URL for an audiobook asset. The storage secret stays in the Edge Function.
+>>>>>>> Stashed changes
  */
 export async function audiobestandUrl(boek: string, nummer: number): Promise<{ url: string; verloopt_op: string }> {
   const { data, error } = await supabase.functions.invoke<{ url: string; verloopt_op: string }>('audiobestand-sas-url', {
     body: { boek, nummer },
   });
   if (error instanceof FunctionsFetchError) throw new AccountError(OFFLINE);
-  if (error || !data) fail({ message: error?.message ?? 'Geen antwoord van audiobestand-sas-url' }, 'Het audiobestand kon niet worden opgehaald.');
+  if (error || !data) throwSyncError(error ?? { message: 'Geen antwoord van audiobestand-sas-url' }, 'Het audiobestand kon niet worden opgehaald.');
   return data;
-}
-
-/** Maakt een kind aan bij de ingelogde ouder en geeft het id terug. */
-export async function createChild(name: string, avatar: AvatarKey): Promise<string> {
-  const { data, error } = await supabase.rpc('voeg_kind_toe', { p_naam: name, p_figuurtje: avatar });
-  if (error) fail(error, `${name} kon niet worden toegevoegd. Probeer het opnieuw.`);
-  return String(data);
-}
-
-/** Verwijdert een kind met al zijn stapjes, luistertijd, voortgang en stickers. */
-export async function deleteChild(id: string) {
-  const { error } = await supabase.rpc('verwijder_kind', { p_kind_id: Number(id) });
-  if (error) fail(error, 'Het kind kon niet worden verwijderd. Probeer het opnieuw.');
 }

@@ -71,7 +71,7 @@ export const MIGRATIONS: string[] = [
   // stappen in Supabase (zie stappen.ts en src/state/sync.ts).
   `
   CREATE TABLE stappen (
-    kind_id TEXT NOT NULL,                         -- id van het kind: account_id in Supabase, als tekst
+    kind_id TEXT NOT NULL,                         -- id van het kind: nieuwe UUID of oud account_id als tekst
     datum TEXT NOT NULL,                           -- YYYY-MM-DD, de datum op de telefoon
     aantal INTEGER NOT NULL DEFAULT 0 CHECK (aantal >= 0),
     verstuurd INTEGER NOT NULL DEFAULT 0 CHECK (verstuurd >= 0), -- het aantal dat al in Supabase staat
@@ -79,6 +79,7 @@ export const MIGRATIONS: string[] = [
   );
   `,
 
+<<<<<<< Updated upstream
   // 4. Luistertijd en voortgang, op dezelfde manier als de stapjes: de app schrijft hierin en van
   // hieruit gaan ze naar de tabellen luistertijd en voortgang in Supabase (zie luistertijd.ts,
   // voortgang.ts en src/state/sync.ts).
@@ -109,5 +110,118 @@ export const MIGRATIONS: string[] = [
     sticker_verstuurd INTEGER NOT NULL DEFAULT 0 CHECK (sticker_verstuurd IN (0, 1)),
     PRIMARY KEY (kind_id, boek)
   );
+=======
+  // 4. DTO-cache en offline kopieën van de accountgegevens. De app_state-cache bewaart ook velden
+  // die niet in de tabellen uit het datamodel zitten, zoals dagelijkse stapjes en verhaalinstellingen.
+  `
+  CREATE TABLE sync_cache (
+    parent_id TEXT PRIMARY KEY NOT NULL,
+    state_json TEXT NOT NULL,
+    remote_json TEXT NOT NULL,
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+
+  CREATE TABLE local_parents (
+    id TEXT PRIMARY KEY NOT NULL,
+    name TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  );
+
+  CREATE TABLE local_children (
+    id TEXT PRIMARY KEY NOT NULL,
+    parent_id TEXT NOT NULL REFERENCES local_parents(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    total_steps INTEGER NOT NULL DEFAULT 0,
+    avatar TEXT,
+    daily_goal INTEGER NOT NULL DEFAULT 500,
+    balance_tasks INTEGER NOT NULL DEFAULT 1,
+    fast_tasks INTEGER NOT NULL DEFAULT 0,
+    active_audiobook_code TEXT,
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX local_children_parent_id ON local_children(parent_id);
+
+  CREATE TABLE local_audiobooks (
+    id TEXT PRIMARY KEY NOT NULL,
+    code TEXT UNIQUE,
+    title TEXT NOT NULL,
+    description TEXT,
+    cover_image_path TEXT,
+    storage_path TEXT NOT NULL,
+    duration_seconds INTEGER NOT NULL,
+    file_size_bytes INTEGER NOT NULL,
+    cached_at TEXT NOT NULL
+  );
+
+  CREATE TABLE local_audiobook_progress (
+    child_id TEXT NOT NULL REFERENCES local_children(id) ON DELETE CASCADE,
+    audiobook_id TEXT NOT NULL REFERENCES local_audiobooks(id) ON DELETE CASCADE,
+    progress_seconds INTEGER NOT NULL DEFAULT 0,
+    completed INTEGER NOT NULL DEFAULT 0 CHECK (completed IN (0, 1)),
+    last_listened_at TEXT,
+    updated_at TEXT NOT NULL,
+    chapter_index INTEGER NOT NULL DEFAULT 0,
+    saved_steps INTEGER NOT NULL DEFAULT 0,
+    sticker_earned_at TEXT,
+    sync_status TEXT NOT NULL DEFAULT 'synced' CHECK (sync_status IN ('synced', 'pending', 'failed')),
+    PRIMARY KEY (child_id, audiobook_id)
+  );
+  CREATE INDEX local_progress_child_id ON local_audiobook_progress(child_id);
+
+  CREATE TABLE local_child_listening_days (
+    child_id TEXT NOT NULL REFERENCES local_children(id) ON DELETE CASCADE,
+    date TEXT NOT NULL,
+    seconds INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (child_id, date)
+  );
+
+  CREATE TABLE local_child_audiobook_unlocks (
+    child_id TEXT NOT NULL REFERENCES local_children(id) ON DELETE CASCADE,
+    audiobook_id TEXT NOT NULL REFERENCES local_audiobooks(id) ON DELETE CASCADE,
+    seen_at TEXT NOT NULL,
+    PRIMARY KEY (child_id, audiobook_id)
+  );
+
+  CREATE TABLE local_child_audiobook_goals (
+    id TEXT PRIMARY KEY NOT NULL,
+    child_id TEXT NOT NULL REFERENCES local_children(id) ON DELETE CASCADE,
+    audiobook_id TEXT NOT NULL REFERENCES local_audiobooks(id) ON DELETE CASCADE,
+    target_total_steps INTEGER NOT NULL CHECK (target_total_steps > 0),
+    status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'achieved', 'cancelled')),
+    created_at TEXT NOT NULL,
+    achieved_at TEXT,
+    sync_status TEXT NOT NULL DEFAULT 'synced' CHECK (sync_status IN ('synced', 'pending', 'failed'))
+  );
+  CREATE UNIQUE INDEX one_local_active_goal_per_child
+    ON local_child_audiobook_goals(child_id) WHERE status = 'active';
+
+  CREATE TABLE downloaded_audiobooks (
+    audiobook_id TEXT PRIMARY KEY NOT NULL REFERENCES local_audiobooks(id) ON DELETE CASCADE,
+    parent_id TEXT NOT NULL REFERENCES local_parents(id) ON DELETE CASCADE,
+    local_file_path TEXT NOT NULL,
+    downloaded_at TEXT NOT NULL,
+    download_status TEXT NOT NULL DEFAULT 'completed'
+      CHECK (download_status IN ('downloading', 'completed', 'failed'))
+  );
+  CREATE INDEX downloaded_audiobooks_parent_id ON downloaded_audiobooks(parent_id);
+
+  CREATE TABLE local_rewards (
+    id TEXT PRIMARY KEY NOT NULL,
+    name TEXT NOT NULL,
+    description TEXT,
+    reward_type TEXT NOT NULL CHECK (reward_type IN ('character', 'cosmetic', 'sticker')),
+    model_asset_key TEXT,
+    sticker_asset_key TEXT
+  );
+
+  CREATE TABLE local_child_rewards (
+    child_id TEXT NOT NULL REFERENCES local_children(id) ON DELETE CASCADE,
+    reward_id TEXT NOT NULL REFERENCES local_rewards(id) ON DELETE CASCADE,
+    unlocked_at TEXT NOT NULL,
+    sync_status TEXT NOT NULL DEFAULT 'synced' CHECK (sync_status IN ('synced', 'pending', 'failed')),
+    PRIMARY KEY (child_id, reward_id)
+  );
+  CREATE INDEX local_rewards_child_id ON local_child_rewards(child_id);
+>>>>>>> Stashed changes
   `,
 ];
