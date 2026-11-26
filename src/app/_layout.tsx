@@ -1,14 +1,14 @@
 import '../../global.css';
 import { Fredoka_600SemiBold, Fredoka_700Bold, useFonts } from '@expo-google-fonts/fredoka';
 import { Nunito_500Medium, Nunito_600SemiBold, Nunito_700Bold, Nunito_800ExtraBold, Nunito_900Black } from '@expo-google-fonts/nunito';
-import { useAssets } from 'expo-asset';
+import { Asset } from 'expo-asset';
 import { Stack, useSegments, useSitemap } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import React, { useEffect, useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
-import { glyphSources } from '@/components/Glyph';
 import { Loading } from '@/components/ui';
-import { images } from '@/data/images';
+import { images, modelFiles } from '@/data/images';
+import { maakLokaleKopieen } from '@/data/lokaleKopie';
 import { LocalDatabase } from '@/db/LocalDatabase';
 import { AppStateProvider, useApp } from '@/state/AppState';
 import { colors } from '@/theme';
@@ -35,8 +35,25 @@ const routeName = (contextKey: string) =>
     .replace(/\.[jt]sx?$/, '')
     .replace(/\/?_layout$/, '');
 
-// Iconen en illustraties die vooraf ingeladen worden, zodat ze niet pas later verschijnen.
-const PRELOAD = [...glyphSources, ...Object.values(images)];
+/**
+ * Laadt de illustraties in voordat de app begint, zodat ze niet pas later verschijnen. Tijdens het
+ * ontwikkelen maakt hij er ook een kopie van, zodat ze zonder verbinding met Metro te zien blijven
+ * (src/data/lokaleKopie.ts). De iconen hoeven niet: die zitten in de code zelf (src/components/Glyph.tsx).
+ *
+ * Het 3D-model van de Schatten (2,6 MB) laadt op de achtergrond; op de telefoon staat het daarna
+ * als bestand klaar, ook zonder verbinding.
+ */
+function useAfbeeldingen() {
+  const [klaar, setKlaar] = useState(false);
+  useEffect(() => {
+    // Lukt het inladen niet, dan start de app toch; de afbeeldingen laden dan gewoon later.
+    maakLokaleKopieen(Object.values(images))
+      .catch(() => {})
+      .finally(() => setKlaar(true));
+    Asset.loadAsync(Object.values(modelFiles)).catch(() => {});
+  }, []);
+  return klaar;
+}
 
 export default function RootLayout() {
   const [fontsLoaded] = useFonts({
@@ -48,9 +65,7 @@ export default function RootLayout() {
     Nunito_800ExtraBold,
     Nunito_900Black,
   });
-  const [assets, assetsError] = useAssets(PRELOAD);
-  // Lukt het inladen niet, dan start de app toch; de afbeeldingen laden dan gewoon later.
-  const assetsReady = assets !== undefined || assetsError !== undefined;
+  const assetsReady = useAfbeeldingen();
   return (
     <SafeAreaProvider>
       <StatusBar style="dark" />

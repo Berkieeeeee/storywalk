@@ -6,9 +6,10 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { Image } from '@/components/NativeWindImage';
 import { T } from '@/components/plank';
+import { modelFiles } from '@/data/images';
 import { plank } from '@/theme';
 
-const foxModelAsset = require('../../../../../assets/models/foxpacked.glb');
+const foxModelAsset = modelFiles.vos;
 const foxPreview = require('../../../../../assets/images/pip.jpg');
 
 type ModelCard = {

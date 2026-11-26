@@ -41,6 +41,16 @@
       ],
       "expo-sqlite",
       [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "StoryWalk laat op de kaart zien waar je bent als je samen gaat wandelen. Je locatie wordt niet bewaard.",
+          "locationAlwaysAndWhenInUsePermission": "StoryWalk laat op de kaart zien waar je bent als je samen gaat wandelen. Je locatie wordt niet bewaard.",
+          "locationAlwaysPermission": "StoryWalk laat op de kaart zien waar je bent als je samen gaat wandelen. Je locatie wordt niet bewaard.",
+          "locationFullAccuracyPermission": "Met je exacte locatie staat de stip op de kaart precies waar je loopt.",
+          "motionUsagePermission": "StoryWalk telt je stapjes, zodat het verhaal verder gaat als je loopt."
+        }
+      ],
+      [
         "expo-asset",
         {
           "assets": [

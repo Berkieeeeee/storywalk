@@ -11,6 +11,11 @@ export const images = {
 
 export type ImageKey = keyof typeof images;
 
+// 3D-modellen voor de Schatten.
+export const modelFiles = {
+  vos: require('../../assets/models/foxpacked.glb'),
+} as const;
+
 export const avatars = {
   pip: { label: 'Vos', image: images.pip },
   konijn: { label: 'Konijn', image: images.konijn },

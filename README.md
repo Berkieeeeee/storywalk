@@ -54,6 +54,7 @@ De derde groep wordt niet met de hand bijgehouden: elk scherm dat niet in de eer
 
 **Ouderomgeving.**
 - Zit achter de pincode, en gaat weer op slot zodra je haar verlaat (ook om een verhaal te starten) of zodra de app naar de achtergrond gaat.
+- Uitzondering: een systeemvenster dat de app zelf opent, zoals de vraag om de locatie (`allowSystemDialog` in `src/state/AppState.tsx`). Op Android telt zo'n venster als 'naar de achtergrond', en anders zou de ouderomgeving midden in de vraag op slot gaan. Is de app tijdens zo'n venster langer dan een minuut weg, dan gaat ze bij terugkomst alsnog op slot.
 - Na elke 5 foute pincodes volgt een wachttijd: 30 seconden, dan steeds twee keer zo lang, tot 15 minuten. Die wachttijd blijft staan als je het scherm verlaat of de app afsluit.
 - Voor de oudercode wijzigen is de huidige oudercode nodig, voor het account verwijderen het wachtwoord.
 
@@ -101,7 +102,7 @@ De schermen gebruiken NativeWind 4 met Tailwind CSS 3. Gebruik `className`-utili
 
 - De kleuren staan zowel in `src/theme.ts` als in `tailwind.config.js`. Houd ze gelijk.
 - Klassen die in code worden samengesteld, zoals `text-[${size}px]`, werken alleen als ze in de `safelist` van `tailwind.config.js` staan.
-- Geef een afbeelding (`expo-image`) óf `className` óf `style`, niet allebei. In de browser valt de afbeelding anders weg.
+- Geef een afbeelding (`Image` uit `src/components/NativeWindImage.tsx`) óf `className` óf `style`, niet allebei. In de browser valt de afbeelding anders weg.
 - Twee klassen voor dezelfde eigenschap, zoals `text-sm` en `text-[13px]` of `text-ink` en `text-danger`, winnen op volgorde in de CSS, niet op volgorde in `className`. `Txt` houdt daar zelf rekening mee: een eigen kleur, lettertype, grootte of regelhoogte vervangt die van de variant.
 
 ## Wat zit erin
@@ -139,7 +140,7 @@ Kindportaal
 Ouderomgeving
   Vandaag    stapjes en luisterverhaal van het gekozen kind, Luister verder ──> Luisterboek
   Verhalen   Luisteren ──> Luisterboek
-  Locatie    kaart voor een wandeling (locatie en route komen nog)
+  Locatie    kaart met waar je nu bent, het adres en hoe precies (de route komt nog)
   Ouders     overzicht ──> Kindaccount beheren (ook kind verwijderen) / Ouderlijk toezicht (uitloggen, account verwijderen)
   figuurtje rechtsboven ──> ander kind bekijken
   slotje ──> vergrendelen, terug naar Wie gaat er lopen?
@@ -165,7 +166,7 @@ src/
   components/          knoppen, invulvelden, iconen, tabbalk, pincode, kaart en ouderonderdelen
   data/                verhalen (vorm en hulpfuncties), illustraties en datums
   db/                  database op de telefoon (SQLite): audioboeken, stapjes en opbouw (zie Audioboeken)
-  hooks/               stappenteller en voorlezen
+  hooks/               stappenteller, voorlezen en locatie
   state/               app-status, accounts, database, synchronisatie en opslag op het toestel
   theme.ts             kleuren en lettertypes
 supabase/migrations/   tabellen, functies en beveiliging van de database
@@ -228,30 +229,60 @@ Het downloaden zelf (`expo-file-system`, bijhouden in de SQLite-tabel `audiobest
 
 Het Locatie-scherm in de ouderomgeving (`src/app/ouder/(tabs)/locatie.tsx`) laat een kaart zien voor een wandeling samen met het kind. De kaart zelf staat in `src/components/Kaart.tsx` en gebruikt `react-native-maps`: Apple Maps op de iPhone, en Google Maps in de kleuren van het ontwerp op Android. In de browser werkt `react-native-maps` niet; daar staat een ingesloten kaart van OpenStreetMap (`src/components/Kaart.web.tsx`).
 
-**Nog niet gebouwd: de locatie en de route.** De kaart tekent ze al zodra het scherm ze meegeeft:
+**Waar je bent.** `useLocatie` (`src/hooks/useLocatie.ts`) vraagt toestemming en volgt de plek van de telefoon met `expo-location`, zo precies als de telefoon kan (GPS, een nieuwe plek bij elke meter). Dat gebeurt alleen zolang het Locatie-scherm open is. De kaart zoomt in op de plek, tekent een cirkel voor hoe precies die is, en schuift mee als je loopt. Schuif je de kaart zelf weg, dan stopt het meeschuiven; de knop rechtsonder zoomt weer in en zet het weer aan. Onder de kaart staan het adres (via de kaartdienst van de telefoon, `useAdres`), de coördinaten, hoe precies de plek is en hoe vers, en een link om de plek in Kaarten te openen.
+
+Gaat er iets mis, dan staat er onder de kaart wat er aan de hand is, met een knop die het oplost:
+- geen toestemming: opnieuw vragen, of naar de instellingen als de telefoon niet meer mag vragen;
+- locatie staat uit: op Android een venster om hem aan te zetten. Zet je hem aan, dan gaat de kaart vanzelf verder;
+- alleen een geschatte plek ('Exacte locatie' staat uit): een melding met een link naar de instellingen.
+
+Wie naar de instellingen gaat, verlaat de app; daarna vraagt de ouderomgeving opnieuw de pincode. De uitleg bij de vragen om toestemming staat bij de plugin `expo-location` in `app.json`.
+
+**De stip op de iPhone** is die van Apple Maps zelf (`showsUserLocation`), in het oranje van de app. Een marker met eigen inhoud blijft op de iPhone niet op zijn plek: react-native-maps zet bij elke nieuwe grootte de onderkant op de plek, en Apple Maps bij zoomen het midden. Uitgezoomd verspringt zo'n marker dan kilometers. Op Android staat de stip met 'Je bent hier' wel goed, en tekent de app zelf de cirkel. Tik je op de iPhone op de stip, dan zie je 'Je bent hier'.
+
+**Nog niet gebouwd: de route.** De kaart tekent hem al zodra het scherm hem meegeeft:
 
 | Prop | Wat de kaart ermee doet |
 | --- | --- |
-| `gebied` | het stuk kaart dat je ziet. Verandert het, dan schuift de kaart mee. Nu staat hier `VONDELPARK` |
-| `plaats` | de naam in het balkje onderaan. Nu staat hier 'Vondelpark, Amsterdam' |
-| `positie` | een stip met 'Je bent hier'. De knop rechtsonder gaat hierheen (zonder positie: terug naar `gebied`) |
-| `bestemming` | een oranje speld |
-| `route` | een oranje lijn langs de punten. Bij een nieuwe route zoomt de kaart zo dat hij er helemaal op past |
+| `gebied` | het stuk kaart dat je ziet zolang er nog geen positie is. Verandert het, dan schuift de kaart mee. Nu staat hier `VONDELPARK` |
+| `plaats` | de naam in het balkje onderaan: de straat en plaats van de positie |
+| `positie` | een stip met 'Je bent hier' (op de iPhone de stip van Apple Maps). De kaart zoomt erop in en schuift mee. De knop rechtsonder gaat hierheen (zonder positie: terug naar `gebied`) |
+| `nauwkeurigheid` | een cirkel rond de stip, met deze straal in meters (op de iPhone tekent Apple Maps die zelf) |
+| `bestemming` | een oranje speld. Let op: een eigen marker kan op de iPhone bij zoomen verspringen (zie hierboven); test dat als je hem gaat gebruiken |
+| `route` | een oranje lijn langs de punten. Bij een nieuwe route zoomt de kaart zo dat hij er helemaal op past, en stopt het meeschuiven |
 
-Een punt is `{ latitude, longitude }`. `expo-location` zit al in de app. Vraag eerst toestemming (`requestForegroundPermissionsAsync`) en zet de uitleg voor die vraag bij de plugin `expo-location` in `app.json`. Het blok "Waar wil je naartoe?" uit het ontwerp komt onder de kaart in `locatie.tsx`. De kaart wordt dan vanzelf kleiner.
+Een punt is `{ latitude, longitude }`. Het blok "Waar wil je naartoe?" uit het ontwerp kan in de plaats komen van het blok onder de kaart in `locatie.tsx`. De kaart wordt dan vanzelf kleiner.
 
 **Expo Go en eigen builds.** In Expo Go werkt de kaart zonder extra instellingen. Voor een eigen build (EAS, TestFlight) heeft Android een Google Maps API key nodig. Zet die bij de plugins in `app.json` als `["react-native-maps", { "androidGoogleMapsApiKey": "..." }]`. Beperk de sleutel in Google Cloud tot de Android-app `nl.storywalk.app`, want hij komt in de app terecht. De iPhone heeft geen sleutel nodig.
 
-**In de browser** toont de kaart één speld (`positie`, of anders `bestemming`) en geen route.
+**In de browser** toont de kaart één speld (`positie`, of anders `bestemming`), geen route en geen cirkel. De ingesloten kaart laadt bij elke nieuwe plek opnieuw, dus hij schuift pas mee als je 25 meter verder bent. Een adres is er in de browser niet, en de plek is op een computer vaak minder precies (via wifi).
 
-Het scherm bewaart en verstuurt nu geen locaties. Gaat de app dat wel doen, vul dan ook Privacy aan.
+**Testen.** In de iOS-simulator kies je een plek onder Features › Location, in de Android-emulator onder Extended controls › Location. Exacte locatie werkt het best buiten, op een echte telefoon.
+
+Het scherm bewaart en verstuurt geen locaties naar Supabase. Gaat de app dat wel doen, vul dan ook Privacy aan.
 
 ## Illustraties
 
 De afbeeldingen in `assets/images` en de iconen in `assets/icons` komen uit het Figma-ontwerp. Wil je er een vervangen, houd dan dezelfde bestandsnaam aan.
+
+**Iconen** zitten als SVG in de code zelf (`src/components/glyphs.ts`), zodat ze er altijd meteen zijn, ook zonder internet. Dat bestand wordt gemaakt uit `assets/icons`. Heb je een icoon vervangen of toegevoegd, draai dan:
+
+```bash
+npm run iconen
+```
+
+Een nieuw icoon heet dan zoals het bestand (`map-pin-22.svg` wordt `<Glyph name="map-pin-22" />`). Het SVG-bestand moet een `width` en een `viewBox` hebben, zoals de export uit Figma.
+
+**Zonder internet.** In een build voor TestFlight zitten alle afbeeldingen, iconen, lettertypes en het 3D-model in de app zelf; die werken altijd zonder internet. Tijdens het ontwikkelen komen de afbeeldingen en het 3D-model van Metro, en die stuurt `Cache-Control: no-store` mee: de browser bewaart ze dus niet. Daarom maakt de app bij het opstarten van elke afbeelding een kopie die geen verbinding nodig heeft (`src/data/lokaleKopie.ts`): op de telefoon een bestand, in de browser een kopie in het geheugen. Het 3D-model staat op de telefoon daarna ook als bestand klaar.
+
+Toon een afbeelding daarom altijd met `Image` uit `src/components/NativeWindImage.tsx`, niet met die van `expo-image` zelf; alleen die gebruikt de kopie. Een nieuwe afbeelding zet je in `src/data/images.ts`, dan krijgt hij vanzelf een kopie.
+
+Start of herlaad je de app zonder verbinding met Metro, dan lukt dat niet: dan ontbreekt de hele app, niet alleen de afbeeldingen. De kaart zelf heeft wel internet nodig; zonder verbinding zie je alleen stukken die al eerder geladen waren.
 
 ## Privacy
 
 StoryWalk bewaart van een kind de naam, het figuurtje, de stapjes per dag, de luistertijd en de voortgang, en van de ouder de naam, het e-mailadres en een hash van het wachtwoord. Die gegevens staan in Supabase, afgeschermd met Row Level Security, en als kopie op het toestel. Een ouder kan het account met alle gegevens zelf verwijderen onder Ouderlijk toezicht; dan verdwijnen ook de kinderen en de login uit de database. Bij uitloggen wordt de kopie op het toestel gewist zodra alles is verstuurd.
 
 De pincode en de login staan op het toestel in de beveiligde opslag van de telefoon (`expo-secure-store`). Wie de app verwijdert, is uitgelogd.
+
+De locatie gebruikt de app alleen zolang het Locatie-scherm open is, en ze wordt niet bewaard of naar Supabase gestuurd. Voor het adres gaan de coördinaten naar de kaartdienst van de telefoon (Apple of Google), net als de kaart zelf; in de browser gaan ze naar OpenStreetMap voor de ingesloten kaart.
