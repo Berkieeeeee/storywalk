@@ -53,7 +53,7 @@ CREATE TABLE IF NOT EXISTS audio_blob (
 );
 
 -- Waar een kind gebleven is, per kind en per boek. Meerdere kinderen kunnen één toestel delen.
--- Wordt gesynct met voortgang.positie_* in Supabase (src/database/syncSupabase.ts).
+-- Wordt via storywalk-sync gesynchroniseerd met de backend (src/database/syncSupabase.ts).
 CREATE TABLE IF NOT EXISTS luisterpositie (
     kind_id           TEXT    NOT NULL,     -- account_id van het kind in Supabase
     boek_id           TEXT    NOT NULL,

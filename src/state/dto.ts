@@ -121,9 +121,19 @@ export type SyncRequestDTO =
   | { action: 'ping' }
   | { action: 'load' }
   | { action: 'delete-account' }
+  | { action: 'sync-playback'; childIds: string[]; positions: PlaybackPositionDTO[] }
   | { action: 'sync'; base: AppStateDTO; state: AppStateDTO };
+
+export type PlaybackPositionDTO = {
+  childId: string;
+  bookCode: string;
+  chapterIndex: number;
+  positionSeconds: number;
+  updatedAt: string;
+};
 
 export type SyncResponseDTO = {
   online: true;
   state?: AppStateDTO;
+  positions?: PlaybackPositionDTO[];
 };

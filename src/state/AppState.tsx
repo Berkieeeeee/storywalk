@@ -300,13 +300,8 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         if (s) {
           // Alles wat al in de database staat, hoeft niet op dit toestel te blijven.
           if (await s.flush()) {
-<<<<<<< Updated upstream
-            await clearCache(s.accountId);
-            await s.forgetLocal();
-=======
             await clearCache(db, s.accountId);
-            await s.forgetSteps();
->>>>>>> Stashed changes
+            await s.forgetLocal();
           }
           await deletePin(s.accountId).catch(() => {});
           await savePinLock(s.accountId, NO_PIN_LOCK).catch(() => {});
@@ -322,13 +317,8 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         const s = sync.current;
         s?.stop();
         if (s) {
-<<<<<<< Updated upstream
-          await clearCache(s.accountId);
-          await s.forgetLocal();
-=======
           await clearCache(db, s.accountId);
-          await s.forgetSteps();
->>>>>>> Stashed changes
+          await s.forgetLocal();
         }
       },
 

@@ -200,7 +200,7 @@ Deno.serve(async (req) => {
   } catch {
     return respond(400, { error: 'Request body must be valid JSON.' });
   }
-  if (!isRecord(body) || !['ping', 'load', 'sync', 'delete-account'].includes(String(body.action))) {
+  if (!isRecord(body) || !['ping', 'load', 'sync', 'sync-playback', 'delete-account'].includes(String(body.action))) {
     return respond(400, { error: 'Unknown sync action.' });
   }
 
@@ -212,6 +212,30 @@ Deno.serve(async (req) => {
       return respond(error.code === '42501' ? 403 : 500, { error: 'The account could not be deleted.' });
     }
     return respond(200, { online: true, deleted: true });
+  }
+
+  if (body.action === 'sync-playback') {
+    if (
+      !Array.isArray(body.childIds) ||
+      body.childIds.length > 100 ||
+      body.childIds.some((id) => typeof id !== 'string') ||
+      !Array.isArray(body.positions) ||
+      body.positions.length > 5000
+    ) {
+      return respond(400, { error: 'Invalid playback positions.' });
+    }
+    const { data, error } = await backend.rpc('sync_storywalk_playback_positions', {
+      p_parent_id: auth.user.id,
+      p_child_ids: body.childIds,
+      p_positions: body.positions,
+    });
+    if (error) {
+      console.error(`sync_storywalk_playback_positions failed (${error.code ?? 'unknown'}): ${error.message}`);
+      const status = error.code === '42501' ? 403 : error.code === '22023' ? 400 : 500;
+      return respond(status, { error: 'Playback positions could not be synchronized.' });
+    }
+    if (!Array.isArray(data)) return respond(500, { error: 'The backend returned invalid playback positions.' });
+    return respond(200, { online: true, positions: data });
   }
 
   let state: AppState | null = null;

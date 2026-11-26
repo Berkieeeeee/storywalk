@@ -26,12 +26,8 @@ import {
   wisVoortgang,
   zetOudeVoortgangOver,
 } from '@/db/voortgang';
-import type { Child, State } from './AppState';
-<<<<<<< Updated upstream
-import { loadRemote, pushChanges, pushLuistertijd, pushSteps, pushVoortgang } from './database';
-=======
+import type { State } from './AppState';
 import { checkBackendOnline, loadRemote, pushChanges } from './database';
->>>>>>> Stashed changes
 import { Cache, saveCache } from './storage';
 
 // Wijzigingen worden een paar seconden verzameld en dan in één keer verstuurd. Zo gaat niet
@@ -45,16 +41,9 @@ const RETRY = 30000;
  * `remote` wat de database al heeft. Beide worden ook op het toestel bewaard (zie storage.ts),
  * zodat wijzigingen zonder internet niet verloren gaan.
  *
-<<<<<<< Updated upstream
- * De stapjes, de luistertijd en de voortgang (met de stickers) staan apart, in de database op de
- * telefoon (SQLite, src/db/stappen.ts, luistertijd.ts en voortgang.ts). De app schrijft daarin en
- * van daaruit gaan ze naar Supabase. `days`, `totalSteps`, `listened`, `progress` en `stickers` in
- * `state` zijn een kopie daarvan voor de schermen; in de kopie in AsyncStorage staan ze niet.
-=======
  * De stapjes staan ook apart in SQLite (src/db/stappen.ts), waar de stappenteller ze bijwerkt.
  * De complete state-DTO, inclusief die dagtotalen, gaat via de Edge Function naar Supabase.
  * De SQLite-cache bewaart de overige state en de laatste bekende remote snapshot.
->>>>>>> Stashed changes
  */
 export class Sync {
   state: State;
@@ -111,21 +100,12 @@ export class Sync {
     this.write(() => telStappen(this.db, kindId, datum, aantal));
   }
 
-<<<<<<< Updated upstream
   /** Nieuwe luistertijd. De app zet die zelf ook in `state` (zie addListened in AppState). */
   addListened(kindId: string, datum: string, seconden: number) {
     if (this.stopped) return;
     this.write(() => telLuistertijd(this.db, kindId, datum, seconden));
   }
 
-  /** Een kind dat net in de database is aangemaakt. `asStored` is hoe het daar nu staat. */
-  addedChild(asStored: Child) {
-    this.remote = { ...this.remote, children: [...this.remote.children, asStored] };
-    this.save();
-  }
-
-=======
->>>>>>> Stashed changes
   /** Een kind dat net uit de database is verwijderd. */
   removedChild(id: string) {
     this.save();
@@ -157,18 +137,14 @@ export class Sync {
     if (!(await checkBackendOnline())) return null;
     if (!(await this.flush())) return null;
     const before = this.state;
-<<<<<<< Updated upstream
-    const { state: server, stickerOp } = await loadRemote(this.accountId);
-=======
     const server = await loadRemote();
->>>>>>> Stashed changes
     if (this.stopped || this.state !== before) return null;
     // De gegevens van de server in de database op de telefoon zetten, en de schermen die laten zien.
     await this.writes;
     for (const c of server.children) {
       await neemServerStappenOver(this.db, c.id, c.days);
       await neemServerLuistertijdOver(this.db, c.id, c.listened);
-      await neemServerVoortgangOver(this.db, c.id, c.progress, stickerOp[c.id] ?? {});
+      await neemServerVoortgangOver(this.db, c.id, c.progress, {});
     }
     const gone = before.children.filter((c) => !server.children.some((s) => s.id === c.id)).map((c) => c.id);
     if (gone.length) await this.wis(gone);
@@ -196,48 +172,18 @@ export class Sync {
   private async push(): Promise<boolean> {
     if (this.stopped) return false;
     try {
-<<<<<<< Updated upstream
-      if (next !== this.remote) await pushChanges(this.remote, next);
-      await this.pushLocal(next);
-    } catch {
-      this.schedule(RETRY);
-      return false;
-    }
-    if (this.remote !== next) {
-      this.remote = next;
-      this.save();
-    }
-    if (this.state !== next) this.schedule(DELAY);
-    return true;
-  }
-
-  /** Stuurt de stapjes, luistertijd en voortgang uit de database op de telefoon die nog niet in Supabase staan. */
-  private async pushLocal(state: State) {
-    await this.writes;
-    // Alleen van kinderen van deze ouder; van een verwijderd kind weigert Supabase ze.
-    const ids = new Set(state.children.map((c) => c.id));
-
-    const stappen = (await onverstuurdeStappen(this.db)).filter((r) => ids.has(r.kind_id));
-    if (stappen.length) {
-      await pushSteps(stappen);
-      await markeerVerstuurd(this.db, stappen);
-    }
-
-    const luisteren = (await onverstuurdeLuistertijd(this.db)).filter((r) => ids.has(r.kind_id));
-    if (luisteren.length) {
-      await pushLuistertijd(luisteren);
-      await markeerLuistertijdVerstuurd(this.db, luisteren);
-    }
-
-    const voortgang = (await onverstuurdeVoortgang(this.db)).filter((r) => ids.has(r.kind_id));
-    if (voortgang.length) await markeerVoortgangVerstuurd(this.db, await pushVoortgang(voortgang));
-=======
       await this.writes;
       const next = this.state;
       const ids = new Set(next.children.map((c) => c.id));
       const dirtySteps = (await onverstuurdeStappen(this.db)).filter((r) => ids.has(r.kind_id));
-      if (next !== this.remote || dirtySteps.length > 0) await pushChanges(this.remote, next);
+      const dirtyListening = (await onverstuurdeLuistertijd(this.db)).filter((r) => ids.has(r.kind_id));
+      const dirtyProgress = (await onverstuurdeVoortgang(this.db)).filter((r) => ids.has(r.kind_id));
+      if (next !== this.remote || dirtySteps.length > 0 || dirtyListening.length > 0 || dirtyProgress.length > 0) {
+        await pushChanges(this.remote, next);
+      }
       if (dirtySteps.length > 0) await markeerVerstuurd(this.db, dirtySteps);
+      if (dirtyListening.length > 0) await markeerLuistertijdVerstuurd(this.db, dirtyListening);
+      if (dirtyProgress.length > 0) await markeerVoortgangVerstuurd(this.db, dirtyProgress);
       if (this.remote !== next) {
         this.remote = next;
         this.save();
@@ -249,7 +195,6 @@ export class Sync {
       this.schedule(RETRY);
       return false;
     }
->>>>>>> Stashed changes
   }
 
   /** `state` met de stapjes, luistertijd en voortgang uit de database op de telefoon. */
@@ -267,7 +212,7 @@ export class Sync {
           totalSteps: Object.values(days).reduce((sum, n) => sum + n, 0),
           listened: luisteren.get(c.id) ?? {},
           progress: v.progress,
-          stickers: v.stickers,
+          stickers: [...new Set([...c.stickers, ...v.stickers])],
         };
       }),
     };
@@ -301,9 +246,6 @@ export class Sync {
   }
 
   private save() {
-<<<<<<< Updated upstream
-    if (!this.stopped) saveCache(this.accountId, { state: withoutLocal(this.state), remote: withoutLocal(this.remote) }).catch(() => {});
-=======
     if (!this.stopped) {
       saveCache(
         this.db,
@@ -312,12 +254,11 @@ export class Sync {
         this.state,
       ).catch((e: unknown) => console.warn('[sync] Could not save the local cache.', e));
     }
->>>>>>> Stashed changes
   }
 }
 
-// De stapjes, luistertijd en voortgang staan in de database op de telefoon, niet in de kopie in AsyncStorage.
-const withoutLocal = (state: State): State => ({
+// Stapdagen worden apart in SQLite bewaard; de overige gegevens blijven onderdeel van de snapshot.
+const withoutDays = (state: State): State => ({
   ...state,
-  children: state.children.map((c) => ({ ...c, days: {}, totalSteps: 0, listened: {}, progress: {}, stickers: [] })),
+  children: state.children.map((c) => ({ ...c, days: {}, totalSteps: 0 })),
 });

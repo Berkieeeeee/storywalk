@@ -67,19 +67,19 @@ export default function RootLayout() {
 }
 
 function Navigator() {
-  const { ready, loggedIn, hasPin, setParentUnlocked } = useApp();
+  const { ready, loggedIn, hasPin, setParentUnlocked, state } = useApp();
   const segments = useSegments();
   const first: string | undefined = segments[0];
   const sitemap = useSitemap();
   const localDb = useSQLiteContext();
+  const childIds = state.children.map((child) => child.id).join('\n');
 
   // De lokale cache-database (src/database) één keer openen bij het opstarten en de boeken uit
   // storywalk.db erin zetten (zie src/database/syncBoeken.ts). Dit staat hier en niet
   // in RootLayout: Navigator draait pas binnen <LocalDatabase>, als storywalk.db klaar is. In de browser
   // gaan twee databases die tegelijk opstarten mis (expo-sqlite op web), met 'table audiobestand
   // already exists' en 'cannot start a transaction within a transaction'.
-  // Daarna de sync met Supabase (luisterposities, zie src/database/syncSupabase.ts). Die
-  // draait opnieuw als een ouder inlogt; zonder internet slaat hij stil over.
+  // Daarna de luisterposities via de backend synchroniseren. Dat gebeurt ook als kinderen wijzigen.
   useEffect(() => {
     (async () => {
       try {
@@ -90,12 +90,12 @@ function Navigator() {
         return;
       }
       try {
-        await syncMetSupabase();
+        await syncMetSupabase(childIds ? childIds.split('\n') : []);
       } catch (e) {
-        console.warn('Sync met Supabase mislukt, volgende keer opnieuw:', e);
+        console.warn('Backend-sync van luisterposities mislukt, volgende keer opnieuw:', e);
       }
     })();
-  }, [localDb, loggedIn]);
+  }, [localDb, loggedIn, childIds]);
 
   // Alle schermen die niet open zijn: die vragen om een ingelogde ouder met een pincode.
   const protectedRoutes = useMemo(() => {

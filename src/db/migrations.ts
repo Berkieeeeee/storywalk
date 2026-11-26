@@ -79,7 +79,6 @@ export const MIGRATIONS: string[] = [
   );
   `,
 
-<<<<<<< Updated upstream
   // 4. Luistertijd en voortgang, op dezelfde manier als de stapjes: de app schrijft hierin en van
   // hieruit gaan ze naar de tabellen luistertijd en voortgang in Supabase (zie luistertijd.ts,
   // voortgang.ts en src/state/sync.ts).
@@ -110,8 +109,10 @@ export const MIGRATIONS: string[] = [
     sticker_verstuurd INTEGER NOT NULL DEFAULT 0 CHECK (sticker_verstuurd IN (0, 1)),
     PRIMARY KEY (kind_id, boek)
   );
-=======
-  // 4. DTO-cache en offline kopieën van de accountgegevens. De app_state-cache bewaart ook velden
+
+  `,
+
+  // 5. DTO-cache en offline kopieën van de accountgegevens. De app_state-cache bewaart ook velden
   // die niet in de tabellen uit het datamodel zitten, zoals dagelijkse stapjes en verhaalinstellingen.
   `
   CREATE TABLE sync_cache (
@@ -222,6 +223,5 @@ export const MIGRATIONS: string[] = [
     PRIMARY KEY (child_id, reward_id)
   );
   CREATE INDEX local_rewards_child_id ON local_child_rewards(child_id);
->>>>>>> Stashed changes
   `,
 ];

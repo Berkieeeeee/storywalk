@@ -66,7 +66,7 @@ De derde groep wordt niet met de hand bijgehouden: elk scherm dat niet in de eer
 De app gebruikt [Supabase](https://supabase.com). Eenmalig instellen:
 
 1. Zet in `.env` de project-URL en de **publishable key** (Supabase → Project Settings → API Keys). Gebruik nooit de secret key in de app. `.env` staat niet in git; deel de waarden zelf met je team.
-2. Voer in Supabase SQL Editor eerst `supabase/migrations/20261113120000_koppeling_app.sql` en daarna `supabase/migrations/20261125120000_backend_sync.sql` uit. De eerste richt de bestaande login in; de tweede maakt het UUID-datamodel, de RLS-regels en de gecontroleerde sync-/verwijderfuncties. Bestaande ouder- en kindgegevens worden naar het nieuwe model gekopieerd.
+2. Voer in Supabase SQL Editor deze migraties in volgorde uit: `20261113120000_koppeling_app.sql`, `20261125120000_backend_sync.sql` en `20261126093000_playback_position_backend_sync.sql`. Ze zetten de login en het UUID-datamodel op, plus de beveiligde synchronisatie van app- en luisterpositiegegevens.
 3. Koppel de Supabase CLI aan het project en deploy de backendfuncties: `supabase functions deploy storywalk-sync` en `supabase functions deploy audiobestand-sas-url`. De functies valideren de gebruikerssessie voordat ze een server-only service-role key gebruiken.
 4. Start Expo opnieuw (`npx expo start -c`), zodat de waarden uit `.env` worden ingelezen.
 
@@ -82,15 +82,7 @@ De app gebruikt [Supabase](https://supabase.com). Eenmalig instellen:
 
 De legacy-tabellen `account`, `ouderlijk_toezicht` en de overige tabellen blijven staan voor compatibiliteit met bestaande deployments; de nieuwe app gebruikt ze niet meer voor synchronisatie.
 
-De app controleert de bereikbaarheid van de geauthenticeerde backend. Online stuurt hij een complete DTO-snapshot naar `storywalk-sync`; de databasefunctie valideert de ouder en schrijft de profiel-/kindgegevens in één transactie. Revisienummers en een veldgewijze merge voorkomen dat twee apparaten elkaars niet-gerelateerde wijzigingen overschrijven. Accountverwijdering loopt via dezelfde Edge Function. De auth-login zelf blijft via Supabase Auth lopen.
-
-<<<<<<< Updated upstream
-**De stapjes** gaan via de database op de telefoon: de stappenteller schrijft ze in de SQLite-tabel `stappen` (`src/db/stappen.ts`), en van daaruit gaan ze naar de tabel `stappen` in Supabase. Per dag onthoudt de telefoon hoeveel stapjes er al in Supabase staan, dus alleen wat nog ontbreekt wordt verstuurd. Stapjes van een ander toestel komen bij het ophalen in dezelfde tabel.
-
-**De luistertijd en de voortgang** (hoofdstuk, gespaarde stapjes, uitgeluisterd en stickers) gaan op dezelfde manier: via de SQLite-tabellen `luistertijd` (`src/db/luistertijd.ts`) en `voortgang` (`src/db/voortgang.ts`) naar de gelijknamige tabellen in Supabase. De voortgang telt niet op maar wordt vervangen; daarom houdt de telefoon per verhaal bij welke wijziging al in Supabase staat. Een sticker stuurt zijn datum maar één keer mee, zodat de datum in Supabase blijft zoals hij was. De rest (instellingen, naam, ontgrendelde verhalen) staat als kopie in AsyncStorage (`src/state/storage.ts`).
-=======
-**Hoe offline werkt:** de actuele toestand, de laatste bekende servertoestand en relationele DTO-kopieën staan in SQLite (`sync_cache`, `local_*` en `stappen`). AsyncStorage wordt alleen nog gebruikt om een cache van een oudere versie eenmalig over te zetten, en voor niet-database instellingen zoals de login en de lokale PIN. Zonder verbinding blijven lopen, luisteren, kinderen toevoegen en verwijderen lokaal werken. Wijzigingen worden gebundeld en verstuurd zodra de backend weer bereikbaar is; mislukt dat, dan blijft de lokale kopie behouden en volgt een nieuwe poging. Gedownloade audiobestanden blijven bestanden in app-opslag; SQLite bewaart alleen de metadata en het lokale pad.
->>>>>>> Stashed changes
+Appgegevens en luisterposities synchroniseren via de backendfunctie `storywalk-sync`; de app-client roept geen Supabase-tabellen rechtstreeks aan. De Edge Function valideert de Supabase-sessie en gebruikt beveiligde databasefuncties om gegevens op te halen of op te slaan. De app-toestand gebruikt een revisie-gecontroleerde merge; luisterposities worden op tijdstempel samengevoegd. Op het toestel bewaart SQLite (`sync_cache`, `local_*`, `stappen`, `luistertijd`, `voortgang` en de lokale audiocache) de offline kopie. Dat is lokale opslag, geen rechtstreekse synchronisatie met Supabase. Bij verbindingsfouten blijven wijzigingen lokaal bewaard en worden ze bij een volgende poging verstuurd. Inloggen zelf blijft via Supabase Auth lopen.
 
 ## TestFlight
 
