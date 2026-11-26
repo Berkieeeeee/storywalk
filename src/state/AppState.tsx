@@ -6,6 +6,7 @@ import type { AvatarKey } from '@/data/images';
 import { stories, Story } from '@/data/stories';
 import { nieuwLokaalId } from '@/db/stappen';
 import { Account, checkPassword, createAccount, currentAccount, onSignedOut, removeAccount, signIn, signOut } from './accounts';
+import { clearDownloadedAudiobooks } from './audiobooks';
 import { clearCache, deletePin, getPin, loadCache, loadPinLock, NO_PIN_LOCK, PinLock, savePinLock, setPin } from './storage';
 import { Sync } from './sync';
 
@@ -93,6 +94,7 @@ type Ctx = {
   ready: boolean;
   loggedIn: boolean;
   email: string | null;
+  accountId: string | null;
   /** Of deze ouder op dit toestel een pincode voor de ouderomgeving heeft. */
   hasPin: boolean;
   /** Het account is zojuist gemaakt; de ouder voegt nu een kind toe en kiest een pincode. Wordt niet bewaard. */
@@ -123,6 +125,7 @@ type Ctx = {
   updateSettings: (id: string, patch: Partial<ChildSettings>) => void;
   addSteps: (id: string, steps: number) => void;
   addListened: (id: string, seconds: number) => void;
+  setPlaybackPosition: (childId: string, bookCode: string, positionSeconds: number) => void;
   markUnlockSeen: (id: string, storyId: string) => void;
   setActiveStory: (id: string, storyId: string) => void;
   completeChapter: (id: string) => void;
@@ -184,7 +187,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       loadPinLock(acc.id).catch(() => NO_PIN_LOCK),
     ]);
     const empty: State = { parentName: acc.parentName || null, children: [] };
-    const s = new Sync(acc.id, cache ?? { state: empty, remote: empty }, db);
+    const s = new Sync(acc.id, cache ?? { state: empty, remote: empty }, db, setState);
     await s.loadLocal().catch((e: unknown) => console.warn('[database op de telefoon]', e));
     let shown = s.state;
     if (fromServer || !cache) {
@@ -260,12 +263,25 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   const updateChild = useCallback((id: string, fn: (c: Child) => Child) => {
     setState((s) => ({ ...s, children: s.children.map((c) => (c.id === id ? fn(c) : c)) }));
   }, []);
+  const setPlaybackPosition = useCallback((childId: string, bookCode: string, positionSeconds: number) => {
+    sync.current?.updatePlaybackPosition(childId, bookCode, positionSeconds);
+  }, []);
+  const addListened = useCallback(
+    (id: string, seconds: number) => {
+      if (seconds <= 0) return;
+      const key = todayKey();
+      sync.current?.addListened(id, key, seconds);
+      updateChild(id, (c) => ({ ...c, listened: { ...c.listened, [key]: (c.listened[key] ?? 0) + seconds } }));
+    },
+    [updateChild],
+  );
 
   const value = useMemo<Ctx>(
     () => ({
       ready,
       loggedIn: !!account,
       email: account?.email ?? null,
+      accountId: account?.id ?? null,
       hasPin,
       justRegistered,
       state,
@@ -319,6 +335,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         if (s) {
           await clearCache(db, s.accountId);
           await s.forgetLocal();
+          await clearDownloadedAudiobooks(db, s.accountId);
         }
       },
 
@@ -353,13 +370,9 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         });
       },
 
-      addListened: (id, seconds) => {
-        if (seconds <= 0) return;
-        const key = todayKey();
-        // De luistertijd gaat naar de database op de telefoon en van daaruit naar Supabase (zie sync.ts).
-        sync.current?.addListened(id, key, seconds);
-        updateChild(id, (c) => ({ ...c, listened: { ...c.listened, [key]: (c.listened[key] ?? 0) + seconds } }));
-      },
+      addListened,
+
+      setPlaybackPosition,
 
       markUnlockSeen: (id, storyId) =>
         updateChild(id, (c) => (c.seenUnlocks.includes(storyId) ? c : { ...c, seenUnlocks: [...c.seenUnlocks, storyId] })),
@@ -403,7 +416,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         setHasPin(true);
       },
     }),
-    [ready, account, hasPin, justRegistered, state, parentUnlocked, pinLock, open, close, updateChild, updatePinLock, db],
+    [ready, account, hasPin, justRegistered, state, parentUnlocked, pinLock, open, close, updateChild, updatePinLock, setPlaybackPosition, addListened, db],
   );
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;

@@ -24,7 +24,6 @@ export type AudiobookDTO = {
   title: string;
   description: string | null;
   cover_image_path: string | null;
-  storage_path: string;
   duration_seconds: number;
   file_size_bytes: number;
   created_at: string;
@@ -37,7 +36,6 @@ export type AudiobookProgressDTO = {
   completed: boolean;
   last_listened_at: string | null;
   updated_at: string;
-  chapter_index: number;
   saved_steps: number;
   sticker_earned_at: string | null;
 };
@@ -127,7 +125,6 @@ export type SyncRequestDTO =
 export type PlaybackPositionDTO = {
   childId: string;
   bookCode: string;
-  chapterIndex: number;
   positionSeconds: number;
   updatedAt: string;
 };
@@ -136,4 +133,19 @@ export type SyncResponseDTO = {
   online: true;
   state?: AppStateDTO;
   positions?: PlaybackPositionDTO[];
+};
+
+export type AudiobookCatalogDTO = {
+  id: string;
+  code: string;
+  title: string;
+  description: string | null;
+  coverImagePath: string | null;
+  durationSeconds: number;
+  fileSizeBytes: number;
+};
+
+export type AudiobookDownloadUrlDTO = {
+  url: string;
+  expiresAt: string;
 };

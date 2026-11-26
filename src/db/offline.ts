@@ -29,7 +29,7 @@ export async function persistOfflineState(db: SQLiteDatabase, parentId: string, 
         story.id,
         story.title,
         story.cover,
-        `stories/${story.id}`,
+        '',
         now,
       );
     }

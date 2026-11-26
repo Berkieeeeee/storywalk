@@ -59,16 +59,15 @@ De derde groep wordt niet met de hand bijgehouden: elk scherm dat niet in de eer
 
 **Op het toestel.** De login (de tokens van Supabase) en de pincode staan in de beveiligde opslag van de telefoon (`expo-secure-store`, zie `authStorage` in `src/state/storage.ts`). iOS bewaart die opslag ook als de app wordt verwijderd. Daarom wist de app bij de eerste start na installeren een achtergebleven login: wie de app verwijdert, is uitgelogd, en kan zo ook de wachttijd na foute pincodes niet omzeilen. In de browser bestaat de beveiligde opslag niet; daar staan ze in gewone opslag. De browser is alleen om te ontwikkelen (zie TestFlight).
 
-**In de database.** Row Level Security staat aan op de tabellen met accountgegevens. De app gebruikt alleen de publishable key; accountwijzigingen lopen via de geauthenticeerde Edge Function, die de gebruiker valideert voordat hij de service-role key gebruikt. Die geheime key staat alleen in de Edge Function-runtime, nooit in de app.
+**In de database.** Row Level Security staat aan op de tabellen met accountgegevens. De app gebruikt alleen de Supabase publishable key voor Supabase Auth. Accountgegevens gaan via de NestJS-backend met het Supabase access token; de app schrijft ze niet rechtstreeks naar Supabase en bevat nooit een service-role key of Azure-sleutel.
 
 ## Database
 
 De app gebruikt [Supabase](https://supabase.com). Eenmalig instellen:
 
-1. Zet in `.env` de project-URL en de **publishable key** (Supabase → Project Settings → API Keys). Gebruik nooit de secret key in de app. `.env` staat niet in git; deel de waarden zelf met je team.
+1. Zet in `.env` de project-URL en de **publishable key** (Supabase → Project Settings → API Keys), plus `EXPO_PUBLIC_BACKEND_URL` met de basis-URL van de NestJS-backend. API-paden bevatten zelf al `/api`. Gebruik nooit een secret/service-role key in de app. `.env` staat niet in git; deel de waarden zelf met je team.
 2. Voer in Supabase SQL Editor deze migraties in volgorde uit: `20261113120000_koppeling_app.sql`, `20261125120000_backend_sync.sql` en `20261126093000_playback_position_backend_sync.sql`. Ze zetten de login en het UUID-datamodel op, plus de beveiligde synchronisatie van app- en luisterpositiegegevens.
-3. Koppel de Supabase CLI aan het project en deploy de backendfuncties: `supabase functions deploy storywalk-sync` en `supabase functions deploy audiobestand-sas-url`. De functies valideren de gebruikerssessie voordat ze een server-only service-role key gebruiken.
-4. Start Expo opnieuw (`npx expo start -c`), zodat de waarden uit `.env` worden ingelezen.
+3. Start Expo opnieuw (`npx expo start -c`), zodat de waarden uit `.env` worden ingelezen.
 
 | Tabel | Wat erin staat |
 | --- | --- |
@@ -82,7 +81,7 @@ De app gebruikt [Supabase](https://supabase.com). Eenmalig instellen:
 
 De legacy-tabellen `account`, `ouderlijk_toezicht` en de overige tabellen blijven staan voor compatibiliteit met bestaande deployments; de nieuwe app gebruikt ze niet meer voor synchronisatie.
 
-Appgegevens en luisterposities synchroniseren via de backendfunctie `storywalk-sync`; de app-client roept geen Supabase-tabellen rechtstreeks aan. De Edge Function valideert de Supabase-sessie en gebruikt beveiligde databasefuncties om gegevens op te halen of op te slaan. De app-toestand gebruikt een revisie-gecontroleerde merge; luisterposities worden op tijdstempel samengevoegd. Op het toestel bewaart SQLite (`sync_cache`, `local_*`, `stappen`, `luistertijd`, `voortgang` en de lokale audiocache) de offline kopie. Dat is lokale opslag, geen rechtstreekse synchronisatie met Supabase. Bij verbindingsfouten blijven wijzigingen lokaal bewaard en worden ze bij een volgende poging verstuurd. Inloggen zelf blijft via Supabase Auth lopen.
+Appgegevens en luisterposities synchroniseren via de NestJS API (`POST /api/sync`); de app-client roept geen Supabase-tabellen rechtstreeks aan. Stuur bij iedere API-aanvraag het Supabase access token als `Authorization: Bearer <token>`. De API gebruikt beveiligde databasefuncties om gegevens op te halen, samen te voegen of op te slaan. De app-toestand gebruikt een revisie-gecontroleerde merge; luisterposities worden per kind en boek op tijdstempel samengevoegd. Op het toestel bewaart SQLite de offline kopie. Bij verbindingsfouten blijven wijzigingen lokaal bewaard en worden ze bij een volgende poging verstuurd; markeer wijzigingen pas als gesynchroniseerd nadat de API de merge heeft bevestigd. Accountverwijdering loopt ook via `POST /api/sync` (`action: "delete-account"`). Inloggen zelf blijft via Supabase Auth lopen.
 
 ## TestFlight
 
@@ -92,7 +91,7 @@ Bouw je de app met EAS Build, dan gaat `.env` niet mee, omdat dat bestand niet i
 - environment `production`;
 - zichtbaarheid Plain text of Sensitive, niet Secret: een geheime variabele kan niet in de app terechtkomen.
 
-Geef het buildprofiel in `eas.json` `"environment": "production"`. Bouw je zelf met Xcode, dan leest Metro `.env` gewoon in.
+Geef het buildprofiel in `eas.json` `"environment": "production"`. Bouw je zelf met Xcode, dan leest Metro `.env` gewoon in. Stel ook `EXPO_PUBLIC_BACKEND_URL` in voor de NestJS API.
 
 ## Styling
 
@@ -110,7 +109,7 @@ De schermen gebruiken NativeWind 4 met Tailwind CSS 3. Gebruik `className`-utili
 | Accountsysteem | `src/app/registreren.tsx` en `src/app/inloggen.tsx`: ouder registreert met naam, e-mailadres en wachtwoord, maakt daarna een eerste kindprofiel (`src/app/eerste-kind.tsx`) en kiest een pincode (`src/app/pincode.tsx`), en logt daarna in en uit. Accounts lopen via Supabase Auth (`src/state/accounts.ts`, zie Database) |
 | Ouderlijk toezicht | 'Voor ouders' en de pincode openen de ouderomgeving (`src/app/ouder/(tabs)/`): Vandaag, Verhalen, Locatie (een kaart, zie Locatie) en het ouderoverzicht met stapjes, luistertijd en dagdoel. Daaronder `src/app/ouder/kind.tsx` (profiel, opdrachten, kinderen toevoegen en verwijderen) en `src/app/ouder/toezicht.tsx` (oudercode wijzigen, luistertijd, privacy, uitloggen en account verwijderen). Afgeschermde schermen en de beveiliging van de ouderomgeving: zie Beveiliging |
 | Gebruiksvriendelijke interface | Een eigen kindportaal (`src/app/kind/[id]/(tabs)/`) met grote plaatjes: het avonturenpad, een stickerboek en de schatten (3D-modellen), en een tabbalk met plaatjes in plaats van woorden. Voetjes in plaats van getallen en voorleesknoppen voor kinderen die nog niet lezen |
-| Audioboeken afspelen | `src/app/kind/[id]/luisteren.tsx`: luisterboekspeler met pauze, 15 seconden terug of vooruit en een hoofdstukkenlijst. Voorlezen gaat met `expo-speech` in het Nederlands (`src/hooks/useReader.ts`) |
+| Audioboeken afspelen | `src/app/kind/[id]/luisteren.tsx`: speler voor één compleet audiobestand, met pauze, 15 seconden terug of vooruit en offline downloaden. De luisterpositie gaat in seconden via de NestJS API. Verhaalhoofdstukken blijven aparte voortgangsvelden en zijn geen losse audiobestanden. |
 | Voortgang bijhouden | `src/state/AppState.tsx`: hoofdstuk per verhaal, stapjes en luistertijd per dag en stickers, per account opgeslagen in Supabase (`src/state/database.ts`) met een kopie op het toestel |
 | Stappenteller | `src/hooks/useStepCounter.ts` met `Pedometer` uit `expo-sensors` |
 | Audioboeken ontgrendelen | `open_bij_stappen` per boek in `src/db/audioboeken.ts`: nieuwe verhalen gaan open na een totaal aantal stapjes, en het kind ziet dan 'Hoera, een nieuw verhaal!' (`src/app/kind/[id]/nieuw-verhaal.tsx`) |
@@ -165,10 +164,10 @@ src/
   data/                verhalen (vorm en hulpfuncties), illustraties en datums
   db/                  database op de telefoon (SQLite): audioboeken, stapjes en opbouw (zie Audioboeken)
   hooks/               stappenteller en voorlezen
-  state/               app-status, DTO's, accounts, database, synchronisatie en opslag op het toestel
+  state/               app-status, DTO's, accounts, NestJS API, synchronisatie en opslag op het toestel
   theme.ts             kleuren en lettertypes
 supabase/migrations/   tabellen, functies en beveiliging van de database
-supabase/functions/    Edge Functions: beveiligde gegevenssynchronisatie en tijdelijke Azure-links
+supabase/functions/    bestaande Edge Functions (de app gebruikt voor API-verkeer de NestJS-backend)
 ```
 
 ## Audioboeken
@@ -183,7 +182,7 @@ De audioboeken staan in een SQLite-database op de telefoon (`expo-sqlite`), niet
 | `src/db/stappen.ts` | de stapjes per kind per dag, voordat ze naar Supabase gaan (zie Database) |
 | `src/db/luistertijd.ts` | de luistertijd per kind per dag, voordat hij naar Supabase gaat (zie Database) |
 | `src/db/voortgang.ts` | de voortgang en stickers per kind per verhaal, voordat ze naar Supabase gaan (zie Database) |
-| `src/db/audiobestanden.ts` | welke audiobestanden gedownload zijn, en de luisterpositie (wordt nog niet gebruikt) |
+| `src/db/audiobookStore.ts` | audioboekmetadata, downloadstatus, lokale bestands-URI en luisterpositie (geen SAS-URL of audiobytes) |
 
 **Een boek toevoegen of een tekst aanpassen** doe je in `src/db/audioboeken.ts`. Zet de code en metadata ook in `audiobooks` in Supabase; de app-kopie bevat de hoofdstuktekst. Elk hoofdstuk heeft:
 - een aantal stapjes dat het kind eerst moet lopen;
@@ -203,27 +202,27 @@ De vorige inhoud blijft dan staan.
 
 **In de browser** draait SQLite als WebAssembly en bewaart het de database in de opslag van de browser. Die kan maar in één tabblad tegelijk open zijn; in een tweede tabblad meldt de app dat. Na het ophalen van deze wijziging start je Expo opnieuw met `npx expo start -c`, omdat `metro.config.js` is aangepast.
 
-De speelduur in de speler is nu een schatting op basis van het aantal woorden, omdat de voorleesstem geen vaste lengte heeft.
+De speler haalt de speelduur uit de audioboekmetadata van de API. Schattingen op basis van tekst zijn alleen voor de lokale verhaal-/loopervaring.
 
 ## Audiobestanden in Azure
 
-De audiobestanden van de luisterboeken komen in Azure Blob Storage. De app krijgt nooit de sleutel van Azure, want alles in de app is uit te lezen. In plaats daarvan vraagt de app aan Supabase een tijdelijke link naar één bestand (een SAS-URL), en downloadt het bestand daarmee rechtstreeks uit Azure.
+Elk audioboek is één compleet audiobestand, zoals een film. De bestanden staan in de private Azure-container `luisterboeken`. De app krijgt nooit een Azure-sleutel. Voor online streamen of een download vraagt de app met het Supabase access token een tijdelijke, alleen-lezen SAS-URL aan bij de NestJS API; daarna streamt of downloadt de app het complete bestand rechtstreeks uit Azure.
 
 ```
-app ──download request──▶ Supabase (Edge Function audiobestand-sas-url) ──▶ SAS-URL, 15 minuten geldig
-app ◀──────────────────── Azure Blob Storage (container luisterboeken)  ──▶ bestand op de telefoon (SQLite houdt bij welke)
+app ──POST /api/audiobooks/{code}/download-url──▶ NestJS API ──▶ SAS-URL, 15 minuten geldig
+app ◀──────────────────────────────────────────── Azure Blob Storage ──▶ één compleet audiobestand
 ```
 
-**Indeling in Azure.** Eén container, standaard `luisterboeken`, zonder openbare toegang. Per hoofdstuk één bestand: `<code van het boek>/<nummer van het hoofdstuk>.mp3`, dus `grote-bos/0.mp3`, `grote-bos/1.mp3`, ... De code en de nummers zijn die uit `src/db/audioboeken.ts`.
+**Indeling in Azure.** `audiobooks.storage_path` bevat de volledige blobnaam inclusief extensie, bijvoorbeeld `grote-bos.mp3`. Gebruik geen hoofdstuknummer of hoofdstukmap in de naam. De database bevat daarnaast de catalogusmetadata (`code`, `title`, `description`, `cover_image_path`, `duration_seconds` en `file_size_bytes`); `GET /api/audiobooks` en `GET /api/audiobooks/{code}` geven deze metadata terug. De API geeft het Azure-audiopad niet aan de app.
 
-**De Edge Function** (`supabase/functions/audiobestand-sas-url/`) controleert of er een ouder is ingelogd en of het boek in `audiobooks` staat. Daarna geeft hij een link terug die 15 minuten alleen lezen toestaat. In de app vraag je zo'n link met `audiobestandUrl(boek, nummer)` uit `src/state/database.ts`. Sla de link niet op, maar vraag vlak voor elke download een nieuwe.
+`POST /api/audiobooks/{code}/download-url` controleert de ingelogde ouder en zoekt het boek op in Supabase. De URL is 15 minuten geldig: bewaar hem niet en vraag voor een latere download of playback een verse URL aan. Bewaar bij offline gebruik het audiobestand in de bestandsopslag van de app en alleen de lokale URI, metadata en downloadstatus in SQLite. Bewaar nooit de SAS-URL of Azure-credentials in SQLite. De luisterpositie is in seconden vanaf het begin van het volledige audioboek; deze API gebruikt geen `chapterIndex`. Verhaalvoortgang mag wel hoofdstukvelden bevatten, maar die verwijzen niet naar audiobestanden.
 
 Eenmalig instellen:
-1. Maak in Azure een opslagaccount met de container `luisterboeken` (access level Private). Kopieer onder Security + networking → Access keys de naam van het account en een key.
-2. Zet die in Supabase als secrets van de Edge Functions: `AZURE_STORAGE_ACCOUNT`, `AZURE_STORAGE_KEY`, en `AZURE_STORAGE_CONTAINER` als de container anders heet. Dat kan in het dashboard (Edge Functions → Secrets), of met `npx supabase secrets set AZURE_STORAGE_ACCOUNT=... AZURE_STORAGE_KEY=...`.
-3. Deploy de functie: `npx supabase functions deploy audiobestand-sas-url --no-verify-jwt --project-ref <project-id>`. `--no-verify-jwt` is nodig omdat de functie de login zelf controleert; zo werkt hij ook met de nieuwe API keys. In het dashboard kan het ook: zet daar beide bestanden neer en zet 'Verify JWT' uit.
+1. Maak in Azure de private container `luisterboeken` en plaats daarin één compleet audiobestand per boek. Vul voor elk boek `storage_path` met de volledige blobnaam en extensie; de huidige voorbeeldrijen met mapnamen moeten hiervoor worden aangepast.
+2. Stel de Azure-credentials alleen in op de serveromgeving van de backend. Zet ze nooit in de Expo-app of in SQLite.
+3. Pas de Supabase-migraties voor accountstatus, luisterposities en accountverwijdering toe voordat je de bijbehorende API-routes gebruikt. De backend gebruikt beveiligde RPC-functies; vanwege het legacy-databaseschema schrijft playback-sync intern `0` in de oude hoofdstukindexkolom.
 
-Het downloaden zelf (`expo-file-system`, bijhouden in de SQLite-tabel `audiobestand`) en het afspelen van de bestanden (`expo-audio`) zijn nog niet gebouwd. Tot dan leest de voorleesstem de teksten voor.
+Voor state-sync gebruikt `POST /api/sync` de acties `ping`, `load`, `sync`, `sync-playback` en `delete-account`. Bij `sync` stuurt de app de gecachte remote snapshot als `base` mee; bij netwerkfouten wordt dezelfde `base` en `state` opnieuw verstuurd. Sync playback-posities met `childIds` en `positions` met `childId`, `bookCode`, `positionSeconds` en `updatedAt`; de nieuwste tijdstempel wint per kind en audioboek. Na een geslaagde accountverwijdering wist de app de lokale accountcache.
 
 ## Locatie
 

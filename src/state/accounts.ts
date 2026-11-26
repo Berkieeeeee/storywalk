@@ -1,9 +1,10 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { AuthError, FunctionsFetchError, isAuthApiError, isAuthRetryableFetchError, User } from '@supabase/supabase-js';
+import { AuthError, isAuthApiError, isAuthRetryableFetchError, User } from '@supabase/supabase-js';
+import { ApiError, requestApi } from './api';
 import { supabase } from './supabase';
 
 // Ouderaccounts lopen via Supabase Auth: e-mailadres en wachtwoord. De migraties maken het
-// ouderprofiel; de app synchroniseert accountdata uitsluitend via de Edge Function.
+// ouderprofiel; de app synchroniseert accountdata uitsluitend via de NestJS API.
 
 /** `id` is de id van de Supabase-gebruiker. */
 export type Account = { id: string; email: string; parentName: string };
@@ -129,9 +130,10 @@ export async function signOut() {
 
 /** Verwijdert de ouder, de kinderen die alleen bij deze ouder horen en de login. Log daarna uit met signOut. */
 export async function removeAccount() {
-  const { error } = await supabase.functions.invoke('storywalk-sync', { body: { action: 'delete-account' } });
-  if (!error) return;
-  console.warn(`[account] ${error.message}`);
-  if (error instanceof FunctionsFetchError || /fetch|network|timeout/i.test(error.message)) throw new AccountError(OFFLINE);
-  throw new AccountError('Het account kon niet worden verwijderd. Probeer het opnieuw.');
+  try {
+    await requestApi<void>('/sync', { method: 'POST', body: JSON.stringify({ action: 'delete-account' }) });
+  } catch (error) {
+    if (error instanceof ApiError) throw new AccountError(error.offline ? OFFLINE : error.message);
+    throw error;
+  }
 }

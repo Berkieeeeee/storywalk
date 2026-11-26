@@ -1,53 +1,61 @@
-# StoryWalk backend implementation handoff
+# StoryWalk frontend integration handoff
 
-Implement and deploy the StoryWalk backend using the existing Supabase project and the files under `supabase/functions/`. Do not move secrets or database writes into the mobile app.
+The mobile app must use the NestJS API in the `storywalk backend` repository.
+Supabase Auth remains the identity provider, but app data and audiobook
+authorization/download-link requests go through NestJS. Do not have the app
+write Supabase tables directly or call the old Supabase Edge Functions for
+these operations.
 
-## What exists already
+The backend API contract and examples live in
+`storywalk backend/FRONTEND_AI_HANDOFF.md`. Implement the frontend against that
+contract; do not change the backend's endpoint or JSON names without updating
+both projects together.
 
-- `storywalk-sync` is the authenticated API for loading, syncing, and deleting a parent's app state. It validates the Supabase user and calls the restricted PostgreSQL functions.
-- `audiobestand-sas-url` authenticates a user, looks up the audiobook's `storage_path`, and creates a short-lived, read-only Azure Blob SAS URL.
-- `audiobestand-sas-url/sas.ts` signs the SAS URL using the Azure storage account key.
-- `supabase/migrations/20261125120000_backend_sync.sql` creates the new PostgreSQL schema, security policies, and backend-only functions.
+## Audio is one complete file
 
-The mobile app invokes `storywalk-sync` for application data and `audiobestand-sas-url` when it needs an audio download URL. Supabase Auth remains the identity provider.
+Treat each audiobook like a film: one metadata record and one complete audio
+file. Do not create chapter audio requests, chapter-numbered blob paths, or
+per-chapter downloads. For each audiobook:
 
-## Required backend behavior
+1. Load title, description, cover metadata, duration, and file size from
+   `GET /api/audiobooks` or `GET /api/audiobooks/{code}`.
+2. Ask `POST /api/audiobooks/{code}/download-url` for a fresh temporary URL.
+3. Use the returned URL to stream the complete file online or download the
+   complete file from Azure for offline playback.
+4. Save the downloaded file in device file storage; keep its local URI and
+   download status in SQLite. Never save the SAS URL.
 
-1. Deploy both existing Edge Functions. Confirm each endpoint rejects missing/invalid user sessions and never returns server credentials.
-2. Keep `SUPABASE_SERVICE_ROLE_KEY` and all Azure credentials in Edge Function secrets only. Never expose them in app configuration, responses, logs, or database rows.
-3. Use `storywalk-sync` as the only client route for account-state synchronization and account deletion. Preserve its DTO validation, conflict merge, and parent ownership checks.
-4. For audio downloads, look up the audiobook by its `code`, resolve its Azure blob location, and return a read-only SAS URL with a short expiry. Do not store or return an Azure account key.
-5. Add a trusted/admin-only upload workflow if backend-managed audio uploads are required. It should upload the file to the private Azure container first, then save the resulting durable blob location and metadata in `public.audiobooks`. Do not let an ordinary authenticated parent upload arbitrary files.
-6. Make sure a failed Azure upload does not create a database row that looks ready to download; report failures explicitly and avoid logging secrets or SAS query strings.
-7. Test deployment and the full flow with a private test blob: authenticated request -> valid temporary SAS URL -> successful Azure download; unauthenticated request -> 401; unknown audiobook -> 404.
+The database may have story progression fields named `chapter` for the
+children's interactive story. That is not audio segmentation and should remain
+separate from the single-file audiobook player.
 
-## Azure location stored in Supabase
+## Account and playback sync
 
-The current schema calls the location column `audiobooks.storage_path`; the current download function expects a path **inside** the configured container, such as `grote-bos` (the function adds `/<chapter>.mp3`). The container defaults to `luisterboeken`.
+- Send the Supabase Auth access token as `Authorization: Bearer <token>` on
+  every NestJS API request.
+- Use `POST /api/sync` for ping, loading the cloud snapshot, merging offline
+  changes, syncing whole-audiobook playback positions, and account deletion.
+- Keep using SQLite while offline. Do not discard queued changes until the API
+  returns a successful sync response.
+- A playback position is `childId`, `bookCode`, `positionSeconds`, and
+  `updatedAt`; it has no audio chapter index.
+- On a new device or after reinstall, fetch remote account state after
+  authentication. On logout, clear the local account cache and downloaded
+  account-specific content as the product flow requires.
 
-Store a stable blob path, not a time-limited SAS URL. If the project requirement is to store a full canonical Azure URL instead, update the SQL schema and both upload/download code paths together: validate that the URL points to the configured Azure account and private container, extract/use its blob path, and still generate a fresh SAS URL server-side. Never persist a SAS URL or accept an arbitrary client-provided URL as a trusted blob location.
+## Database/data migration follow-up
 
-The current Edge Function only generates download links; it does **not** upload audio files to Azure. Upload support and the app's local download/playback integration are separate implementation work.
+The existing Supabase `audiobooks.storage_path` values may still be directory
+paths such as `grote-bos/`. Update them to the complete blob name, such as
+`grote-bos.mp3`, before requesting SAS URLs. Never store an Azure key or a
+time-limited SAS URL in Supabase.
 
-## Deployment
+The legacy Supabase playback table/function contains a chapter-index column.
+The current NestJS API writes zero to that compatibility column and omits it
+from the frontend response. A later SQL migration may remove it once all
+clients are migrated. Do not remove the story-progress `chapter` field, which
+is unrelated to audio file downloads.
 
-From the repository root, link the Supabase CLI to the intended project and deploy:
-
-```powershell
-npx supabase login
-npx supabase link --project-ref <project-ref>
-npx supabase functions deploy storywalk-sync
-npx supabase functions deploy audiobestand-sas-url --no-verify-jwt
-```
-
-Set these Supabase Edge Function secrets:
-
-- `AZURE_STORAGE_ACCOUNT`
-- `AZURE_STORAGE_KEY`
-- `AZURE_STORAGE_CONTAINER` (optional; defaults to `luisterboeken`)
-
-The audiobook function uses `--no-verify-jwt` because it verifies the user's Supabase token itself. Keep that in place unless the function's authentication implementation is changed and tested.
-
-## Database setup
-
-Run `supabase-sql-editor.sql` in Supabase SQL Editor before deploying the functions. Review the migration's note about legacy data and back up any production database first. Do not paste Edge Function TypeScript into SQL Editor.
+The NestJS backend requires server-side Supabase and Azure environment
+variables. Keep service-role and Azure credentials out of Expo environment
+variables, app bundles, and frontend source code.

@@ -1,153 +1,268 @@
+import { setAudioModeAsync, useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
+import * as FileSystem from 'expo-file-system/legacy';
 import { Redirect, router, useIsFocused, useLocalSearchParams } from 'expo-router';
+import { useSQLiteContext } from 'expo-sqlite';
 import React, { useEffect, useRef, useState } from 'react';
-import { Modal, Pressable, ScrollView, View } from 'react-native';
+import { Pressable, ScrollView, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Glyph } from '@/components/Glyph';
-import { Icon } from '@/components/Icon';
 import { Image } from '@/components/NativeWindImage';
 import { PillButton, ProgressBar, RoundButton, T } from '@/components/plank';
 import { images } from '@/data/images';
-import { chapterSeconds, clock, stories, storySeconds, timelineFor } from '@/data/stories';
-import { useReader } from '@/hooks/useReader';
-import { useStepCounter } from '@/hooks/useStepCounter';
+import { clock, stories } from '@/data/stories';
+import { getAudiobookDownload, getPlaybackPosition } from '@/db/audiobookStore';
+import { downloadAudiobook, resolveAudiobookSource } from '@/state/audiobooks';
 import { progressFor, todayKey, useApp } from '@/state/AppState';
 import { plank } from '@/theme';
 
 const SKIP_SECONDS = 15;
+const SAVE_INTERVAL_SECONDS = 5;
 
 export default function Luisterboek() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { getChild, addSteps, addListened, completeChapter } = useApp();
-  const { read, stop } = useReader();
+  const { accountId, addListened, completeChapter, getChild, setPlaybackPosition } = useApp();
   const focused = useIsFocused();
+  const db = useSQLiteContext();
   const child = getChild(id);
-
-  const story = stories.find((s) => s.id === child?.activeStoryId) ?? stories[0];
-  const p = child ? progressFor(child, story.id) : { chapter: 0, bank: 0, done: false };
-  const lines = timelineFor(story);
-  const total = storySeconds(story);
-  const firstLine = (chapter: number) => lines.findIndex((l) => l.chapter === chapter);
-
-  const [index, setIndex] = useState(() => (p.done ? 0 : firstLine(p.chapter)));
-  const [playing, setPlaying] = useState(true);
-  const [restart, setRestart] = useState(0);
-  const [tick, setTick] = useState(0);
-  const [showChapters, setShowChapters] = useState(false);
-  const token = useRef(0);
-
-  const line = lines[index];
-  // Een hoofdstuk is te horen als het al eerder is voorgelezen, of als er genoeg stapjes voor zijn gezet.
-  const canHear = (chapter: number) => p.done || chapter < p.chapter || (chapter === p.chapter && p.bank >= story.chapters[chapter].steps);
-  const available = canHear(line.chapter);
-  const speaking = !!child && playing && available && focused;
-  const stepsNeeded = Math.max(0, story.chapters[line.chapter].steps - p.bank);
-
-  // Stapjes tellen alleen als dit scherm bovenaan staat, anders tellen ze dubbel met de loopmodus.
-  const stepStatus = useStepCounter(!!child && focused, (delta) => child && addSteps(child.id, delta));
-
-  const taskEnabled = (type?: 'balans' | 'snel') =>
-    !!child && !!type && (type === 'balans' ? child.settings.balanceTasks : child.settings.fastTasks);
-
-  function next() {
-    if (!child) return;
-    if (!line.last) {
-      setIndex(index + 1);
-      return;
-    }
-    if (!p.done && line.chapter === p.chapter) {
-      const task = story.chapters[line.chapter].task;
-      if (task && taskEnabled(task.type)) {
-        router.push({ pathname: '/kind/[id]/opdracht', params: { id: child.id } });
-        return;
-      }
-      completeChapter(child.id);
-      if (line.chapter === story.chapters.length - 1) {
-        router.replace({ pathname: '/kind/[id]/beloning', params: { id: child.id, story: story.id } });
-        return;
-      }
-    }
-    if (index + 1 < lines.length) setIndex(index + 1);
-    else setPlaying(false);
-  }
+  const childId = child?.id;
+  const story = stories.find((item) => item.id === child?.activeStoryId) ?? stories[0];
+  const progress = child ? progressFor(child, story.id) : null;
+  const [source, setSource] = useState<{ uri: string; expiresAt: string | null; title: string; durationSeconds: number } | null>(null);
+  const [startAt, setStartAt] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [downloading, setDownloading] = useState(false);
+  const [downloaded, setDownloaded] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [reload, setReload] = useState(0);
+  const player = useAudioPlayer(source?.uri ?? null, { updateInterval: 1000 });
+  const status = useAudioPlayerStatus(player);
+  const autoplay = useRef(true);
+  const preparedUri = useRef<string | null>(null);
+  const lastListenedSecond = useRef(0);
+  const lastSavedSecond = useRef(0);
+  const listenedBuffer = useRef(0);
+  const positionOverride = useRef<number | null>(null);
+  const finishHandled = useRef(false);
 
   useEffect(() => {
-    if (!speaking || !child) return;
-    const mine = ++token.current;
-    setTick(0);
-    read(line.text, () => {
-      if (token.current !== mine) return;
-      addListened(child.id, line.seconds);
-      next();
+    setAudioModeAsync({ playsInSilentMode: true }).catch((e: unknown) => {
+      console.warn('Audiomodus instellen mislukt:', e);
+      setError('Het geluid kon niet worden gestart. Controleer de geluidsinstellingen van je toestel.');
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!child || !accountId) return;
+    let active = true;
+    setLoading(true);
+    setError(null);
+    setSource(null);
+    preparedUri.current = null;
+    (async () => {
+      const saved = await getPlaybackPosition(db, child.id, story.id);
+      const previousDownload = await getAudiobookDownload(db, accountId, story.id);
+      let hasDownload = false;
+      if (previousDownload?.local_file_uri) {
+        const info = await FileSystem.getInfoAsync(previousDownload.local_file_uri);
+        hasDownload = info.exists && (info.size === undefined || info.size > 0);
+      }
+      if (!active) return;
+      const position = positionOverride.current ?? saved?.position_seconds ?? 0;
+      positionOverride.current = null;
+      setStartAt(position);
+      lastListenedSecond.current = position;
+      lastSavedSecond.current = position;
+      setDownloaded(hasDownload);
+      const resolved = await resolveAudiobookSource(db, accountId, story.id);
+      if (!active) return;
+      setSource({
+        uri: resolved.uri,
+        expiresAt: resolved.expiresAt,
+        title: resolved.metadata?.title ?? story.title,
+        durationSeconds: resolved.metadata?.durationSeconds ?? 0,
+      });
+      finishHandled.current = false;
+    })().catch((e: unknown) => {
+      if (!active) return;
+      console.warn('Audioboek voorbereiden mislukt:', e);
+      setError(e instanceof Error ? e.message : 'Het audioboek kon niet worden geopend.');
+      setLoading(false);
     });
     return () => {
-      token.current++;
+      active = false;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [speaking, index, restart]);
+  }, [accountId, child?.id, db, id, reload, story.id]);
 
   useEffect(() => {
-    if (!speaking) return;
-    const t = setInterval(() => setTick((s) => Math.min(s + 1, line.seconds)), 1000);
-    return () => clearInterval(t);
-  }, [speaking, index, restart, line.seconds]);
+    if (!source || !status.isLoaded || !focused || preparedUri.current === source.uri) return;
+    let active = true;
+    preparedUri.current = source.uri;
+    player.seekTo(Math.min(startAt, status.duration || startAt)).then(() => {
+      if (!active) return;
+      setLoading(false);
+      if (autoplay.current) player.play();
+    }).catch((e: unknown) => {
+      if (!active) return;
+      console.warn('Audioboekpositie herstellen mislukt:', e);
+      setError('De luisterpositie kon niet worden hersteld.');
+      setLoading(false);
+    });
+    return () => {
+      active = false;
+    };
+  }, [focused, player, source, startAt, status.duration, status.isLoaded]);
 
-  // Het hoofdstuk is ergens anders afgerond (na een opdracht of in de loopmodus): ga verder met het volgende.
-  const prevChapter = useRef(p.chapter);
   useEffect(() => {
-    const prev = prevChapter.current;
-    prevChapter.current = p.chapter;
-    if (p.chapter > prev && line.chapter === prev) setIndex(firstLine(p.chapter));
+    if (!focused) {
+      player.pause();
+      if (child) persistPosition();
+    } else if (source && preparedUri.current === source.uri && autoplay.current) {
+      player.play();
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [p.chapter]);
+  }, [focused]);
+
+  useEffect(() => {
+    if (!childId || !status.isLoaded) return;
+    const second = Math.floor(status.currentTime);
+    const delta = second - lastListenedSecond.current;
+    if (status.playing && delta > 0 && delta <= 2) {
+      listenedBuffer.current += delta;
+      if (listenedBuffer.current >= 10) {
+        addListened(childId, listenedBuffer.current);
+        listenedBuffer.current = 0;
+      }
+    } else if (!status.playing && listenedBuffer.current > 0) {
+      addListened(childId, listenedBuffer.current);
+      listenedBuffer.current = 0;
+    }
+    lastListenedSecond.current = second;
+    if (second - lastSavedSecond.current >= SAVE_INTERVAL_SECONDS) {
+      lastSavedSecond.current = second;
+      setPlaybackPosition(childId, story.id, second);
+    }
+  }, [addListened, childId, setPlaybackPosition, status.currentTime, status.isLoaded, status.playing, story.id]);
+
+  useEffect(() => {
+    if (!status.didJustFinish || !childId) return;
+    if (finishHandled.current) return;
+    finishHandled.current = true;
+    player.pause();
+    void player.seekTo(0);
+    setPlaybackPosition(childId, story.id, 0);
+    lastListenedSecond.current = 0;
+    lastSavedSecond.current = 0;
+    if (progress && !progress.done) {
+      for (let chapter = progress.chapter; chapter < story.chapters.length; chapter++) completeChapter(childId);
+      router.replace({ pathname: '/kind/[id]/beloning', params: { id: childId, story: story.id } });
+    }
+  }, [childId, completeChapter, player, progress, setPlaybackPosition, status.didJustFinish, story.chapters.length, story.id]);
+
+  useEffect(() => {
+    if (!status.error) return;
+    setError('Het luisterboek kon niet worden afgespeeld. Controleer je verbinding en probeer het opnieuw.');
+    setLoading(false);
+  }, [status.error]);
+
+  useEffect(
+    () => () => {
+      player.pause();
+      if (childId) {
+        setPlaybackPosition(childId, story.id, Math.floor(player.currentTime));
+        if (listenedBuffer.current > 0) {
+          addListened(childId, listenedBuffer.current);
+          listenedBuffer.current = 0;
+        }
+      }
+    },
+    [addListened, childId, player, setPlaybackPosition, story.id],
+  );
 
   if (!child) return <Redirect href="/kind" />;
 
-  const elapsed = Math.min(total, line.start + tick);
+  const duration = status.duration || source?.durationSeconds || 0;
+  const elapsed = Math.min(duration, status.currentTime);
   const today = child.days[todayKey()] ?? 0;
-  const chapter = story.chapters[line.chapter];
 
-  const jump = (to: number) => {
-    token.current++;
-    stop();
-    setIndex(to);
-    setTick(0);
-    setRestart((r) => r + 1);
-  };
+  function persistPosition() {
+    if (!child) return;
+    const second = Math.max(0, Math.floor(player.currentTime));
+    lastSavedSecond.current = second;
+    setPlaybackPosition(child.id, story.id, second);
+  }
 
   const togglePlay = () => {
-    if (!available) {
-      read(`Loop nog ${stepsNeeded} stapjes, dan vertelt Pip verder.`);
+    if (!source || loading || error) return;
+    if (status.playing) {
+      autoplay.current = false;
+      player.pause();
+      persistPosition();
       return;
     }
-    if (playing) {
-      token.current++;
-      stop();
-      setPlaying(false);
+    if (source.expiresAt && Date.parse(source.expiresAt) <= Date.now()) {
+      autoplay.current = true;
+      const position = Math.floor(status.currentTime);
+      positionOverride.current = position;
+      setStartAt(position);
+      persistPosition();
+      setLoading(true);
+      setError(null);
+      setSource(null);
+      setReload((value) => value + 1);
       return;
     }
-    if (p.done && index === lines.length - 1) jump(0);
-    else setRestart((r) => r + 1);
-    setPlaying(true);
+    autoplay.current = true;
+    if (status.didJustFinish) {
+      finishHandled.current = false;
+      void player.seekTo(0);
+    }
+    player.play();
   };
 
   const skip = (delta: number) => {
-    const target = Math.max(0, elapsed + delta);
-    let to = lines.findIndex((l) => l.start + l.seconds > target);
-    if (to < 0) to = lines.length - 1;
-    if (delta > 0) {
-      // Vooruitspoelen kan alleen tot het einde van wat het kind al mag horen.
-      const lastChapter = p.done ? story.chapters.length - 1 : canHear(p.chapter) ? p.chapter : p.chapter - 1;
-      const limit = lines.reduce((acc, l, k) => (l.chapter <= lastChapter ? k : acc), -1);
-      to = Math.min(Math.max(to, index + 1), limit);
-      if (to <= index) return;
-    }
-    jump(to);
+    if (!status.isLoaded || !child) return;
+    const target = Math.max(0, Math.min(duration, Math.floor(status.currentTime + delta)));
+    void player.seekTo(target).then(() => {
+      lastListenedSecond.current = target;
+      lastSavedSecond.current = target;
+      setPlaybackPosition(child.id, story.id, target);
+    }).catch((e: unknown) => {
+      console.warn('Audioboekpositie wijzigen mislukt:', e);
+      setError('De luisterpositie kon niet worden gewijzigd.');
+    });
   };
 
-  const goWalk = () => {
-    token.current++;
-    stop();
-    router.push({ pathname: '/kind/[id]/lopen', params: { id: child.id } });
+  const retry = () => {
+    positionOverride.current = Math.floor(status.currentTime);
+    setStartAt(positionOverride.current);
+    autoplay.current = true;
+    setError(null);
+    setLoading(true);
+    setSource(null);
+    setReload((value) => value + 1);
+  };
+
+  const download = async () => {
+    if (!accountId || downloading) return;
+    setDownloading(true);
+    setError(null);
+    try {
+      const position = Math.floor(status.currentTime);
+      const wasPlaying = status.playing;
+      await downloadAudiobook(db, accountId, story.id);
+      setDownloaded(true);
+      positionOverride.current = position;
+      setStartAt(position);
+      autoplay.current = wasPlaying;
+      setLoading(true);
+      setSource(null);
+      setReload((value) => value + 1);
+    } catch (e) {
+      console.warn('Audioboek downloaden mislukt:', e);
+      setError(e instanceof Error ? e.message : 'Het audioboek kon niet worden gedownload.');
+    } finally {
+      setDownloading(false);
+    }
   };
 
   return (
@@ -157,8 +272,8 @@ export default function Luisterboek() {
           <RoundButton
             label="Speler sluiten"
             onPress={() => {
-              token.current++;
-              stop();
+              persistPosition();
+              player.pause();
               router.back();
             }}
           >
@@ -167,30 +282,28 @@ export default function Luisterboek() {
           <T size={14} weight="extra" color={plank.accent}>
             Luisterboek
           </T>
-          <RoundButton label="Zin opnieuw voorlezen" bg="transparent" onPress={() => jump(index)}>
-            <Glyph name="volume-24" />
-          </RoundButton>
+          <View className="w-11" />
         </View>
 
         <Image source={images[story.cover]} className="h-[282px] w-[282px] rounded-[14px]" contentFit="cover" accessibilityLabel={story.title} />
 
         <View className="self-stretch gap-1.5">
           <T size={27} weight="extra" color={plank.title} center>
-            {story.title}
+            {source?.title ?? story.title}
           </T>
           <T size={16} center>
-            Hoofdstuk {line.chapter + 1} · {chapter.title}
+            Eén compleet luisterboek
           </T>
         </View>
 
-        <View className="self-stretch gap-2" accessible accessibilityLabel={`${clock(elapsed)} van ${clock(total)}`}>
-          <ProgressBar value={elapsed / total} height={9} />
+        <View className="self-stretch gap-2" accessible accessibilityLabel={`${clock(elapsed)} van ${clock(duration)}`}>
+          <ProgressBar value={duration > 0 ? elapsed / duration : 0} height={9} />
           <View className="flex-row justify-between">
             <T size={14} weight="extra" color={plank.accent}>
               {clock(elapsed)}
             </T>
             <T size={14} weight="semi">
-              {clock(total)}
+              {clock(duration)}
             </T>
           </View>
         </View>
@@ -199,47 +312,35 @@ export default function Luisterboek() {
           <SkipButton label={`${SKIP_SECONDS} seconden terug`} icon="rotate-ccw-30" onPress={() => skip(-SKIP_SECONDS)} />
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={!available ? 'Wat moet ik doen?' : playing ? 'Pauze' : 'Afspelen'}
+            accessibilityLabel={status.playing ? 'Pauze' : 'Afspelen'}
             onPress={togglePlay}
+            disabled={loading || !!error}
             className="h-[86px] w-[86px] items-center justify-center rounded-full bg-plank-accent active:opacity-[0.85]"
           >
-            {playing && available ? <Glyph name="pause-36" /> : <Glyph name="play-24" size={36} />}
+            {status.playing ? <Glyph name="pause-36" /> : <Glyph name="play-24" size={36} />}
           </Pressable>
           <SkipButton label={`${SKIP_SECONDS} seconden vooruit`} icon="rotate-cw-30" onPress={() => skip(SKIP_SECONDS)} />
         </View>
 
-        <Pressable
-          accessibilityRole="button"
-          onPress={() => setShowChapters(true)}
-          className="h-11 flex-row items-center gap-2"
-        >
-          <Glyph name="list-music-22" />
-          <T size={16} weight="extra" color={plank.accent}>
-            Hoofdstukken
-          </T>
-          <Glyph name="chevron-right-20" size={18} />
-        </Pressable>
-
-        {!available && (
-          <View className="self-stretch gap-3 rounded-3xl bg-plank-peach p-4">
-            <T size={16} weight="extra" color={plank.title}>
-              Loop nog {stepsNeeded} stapjes, dan vertelt Pip verder.
+        {loading && <T size={14}>Het luisterboek wordt klaargezet…</T>}
+        {error && (
+          <View className="self-stretch items-center gap-2">
+            <T size={14} color="#B3261E" accessibilityRole="alert">
+              {error}
             </T>
-            <T size={13} color={plank.textSoft}>
-              {stepStatus === 'active'
-                ? 'Je stapjes tellen ook mee terwijl dit scherm openstaat.'
-                : stepStatus === 'denied'
-                  ? 'Geef toestemming voor de stappenteller, dan tellen je stapjes mee.'
-                  : 'De stappenteller werkt niet op dit toestel.'}
-            </T>
-            <View className="flex-row flex-wrap gap-2.5">
-              <PillButton label="Ga lopen" icon="play-18" height={42} size={16} onPress={goWalk} />
-              {stepStatus !== 'active' && (
-                <PillButton label="+ 20 stapjes (test)" variant="secondary" height={42} size={15} onPress={() => addSteps(child.id, 20)} />
-              )}
-            </View>
+            <PillButton label="Opnieuw proberen" variant="secondary" height={42} size={15} onPress={retry} />
           </View>
         )}
+
+        <PillButton
+          label={downloading ? 'Downloaden…' : downloaded ? 'Opgeslagen voor offline luisteren' : 'Bewaar voor offline luisteren'}
+          variant="secondary"
+          height={46}
+          size={15}
+          onPress={download}
+          disabled={downloading || downloaded || !accountId}
+          className="border border-plank-line"
+        />
 
         <View className="mt-auto self-stretch flex-row items-center gap-3 rounded-3xl bg-plank-card p-[17px]">
           <Glyph name="footprints-28" />
@@ -254,55 +355,6 @@ export default function Luisterboek() {
           <Glyph name="pip" size={42} />
         </View>
       </ScrollView>
-
-      <Modal visible={showChapters} transparent animationType="slide" onRequestClose={() => setShowChapters(false)}>
-        <Pressable accessibilityLabel="Sluiten" onPress={() => setShowChapters(false)} className="flex-1 bg-[#1C1B17]/[0.35]" />
-        <View className="gap-1.5 rounded-t-[28px] bg-plank-paper px-6 pt-6 pb-9">
-          <T size={21} weight="extra" color={plank.title} className="mb-1.5">
-            Hoofdstukken
-          </T>
-          {story.chapters.map((c, i) => {
-            const heard = p.done || i < p.chapter;
-            const open = canHear(i);
-            const current = i === line.chapter;
-            const status = heard ? 'Gehoord' : open ? 'Nu' : i === p.chapter ? `Nog ${stepsNeeded} stapjes` : 'Op slot';
-            return (
-              <Pressable
-                key={i}
-                accessibilityRole="button"
-                accessibilityState={{ disabled: !open, selected: current }}
-                accessibilityLabel={`Hoofdstuk ${i + 1}, ${c.title}, ${status}`}
-                disabled={!open}
-                onPress={() => {
-                  setShowChapters(false);
-                  jump(firstLine(i));
-                  setPlaying(true);
-                }}
-                className={`flex-row items-center gap-3 rounded-[18px] px-3.5 py-3 ${current ? 'bg-plank-peach' : 'bg-plank-cardSoft'}`}
-              >
-                <T size={15} weight="extra" color={plank.accent} className="w-[18px]">
-                  {i + 1}
-                </T>
-                <View className="flex-1">
-                  <T size={15} weight={current ? 'extra' : 'semi'} color={open ? plank.text : plank.textSoft}>
-                    {c.title}
-                  </T>
-                  <T size={12} color={plank.accent}>
-                    {clock(chapterSeconds(story, i))} · {status}
-                  </T>
-                </View>
-                {heard ? (
-                  <Icon name="check" size={20} color={plank.accent} />
-                ) : open ? (
-                  <Icon name="play" size={20} color={plank.accent} />
-                ) : (
-                  <Glyph name="lock-15" size={18} />
-                )}
-              </Pressable>
-            );
-          })}
-        </View>
-      </Modal>
     </SafeAreaView>
   );
 }

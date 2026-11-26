@@ -26,8 +26,16 @@ import {
   wisVoortgang,
   zetOudeVoortgangOver,
 } from '@/db/voortgang';
+import {
+  clearPlaybackPositions,
+  getPlaybackPositions,
+  markPlaybackPositionsSynced,
+  mergePlaybackPositions,
+  savePlaybackPosition as saveLocalPlaybackPosition,
+} from '@/db/audiobookStore';
+import type { PlaybackPositionDTO } from './dto';
 import type { State } from './AppState';
-import { checkBackendOnline, loadRemote, pushChanges } from './database';
+import { checkBackendOnline, loadRemote, pushChanges, syncPlayback as syncRemotePlayback } from './database';
 import { Cache, saveCache } from './storage';
 
 // Wijzigingen worden een paar seconden verzameld en dan in één keer verstuurd. Zo gaat niet
@@ -35,6 +43,15 @@ import { Cache, saveCache } from './storage';
 const DELAY = 3000;
 // Lukt versturen niet (geen internet), dan wordt het na een halve minuut opnieuw geprobeerd.
 const RETRY = 30000;
+const PLAYBACK_DELAY = 10000;
+
+type PendingSnapshot = {
+  base: State;
+  state: State;
+  steps: Awaited<ReturnType<typeof onverstuurdeStappen>>;
+  listening: Awaited<ReturnType<typeof onverstuurdeLuistertijd>>;
+  progress: Awaited<ReturnType<typeof onverstuurdeVoortgang>>;
+};
 
 /**
  * Houdt de gegevens van één ouder gelijk met de database. `state` is wat de app laat zien,
@@ -42,22 +59,26 @@ const RETRY = 30000;
  * zodat wijzigingen zonder internet niet verloren gaan.
  *
  * De stapjes staan ook apart in SQLite (src/db/stappen.ts), waar de stappenteller ze bijwerkt.
- * De complete state-DTO, inclusief die dagtotalen, gaat via de Edge Function naar Supabase.
+ * De complete state-DTO, inclusief die dagtotalen, gaat via de NestJS API naar de backend.
  * De SQLite-cache bewaart de overige state en de laatste bekende remote snapshot.
  */
 export class Sync {
   state: State;
   remote: State;
   private timer: ReturnType<typeof setTimeout> | null = null;
+  private playbackTimer: ReturnType<typeof setTimeout> | null = null;
   private queue: Promise<boolean> = Promise.resolve(true);
   // Schrijfacties naar de database op de telefoon, achter elkaar. Versturen wacht hierop.
   private writes: Promise<void> = Promise.resolve();
   private stopped = false;
+  private pendingSnapshot: PendingSnapshot | null = null;
+  private pendingPlayback: PlaybackPositionDTO[] | null = null;
 
   constructor(
     readonly accountId: string,
     cache: Cache,
     private readonly db: SQLiteDatabase,
+    private readonly onMergedState?: (state: State) => void,
   ) {
     this.state = cache.state;
     this.remote = cache.remote;
@@ -108,21 +129,38 @@ export class Sync {
 
   /** Een kind dat net uit de database is verwijderd. */
   removedChild(id: string) {
+    this.pendingPlayback = this.pendingPlayback?.filter((position) => position.childId !== id) ?? null;
     this.save();
-    this.write(() => this.wis([id]));
+    this.write(async () => {
+      await this.wis([id]);
+      await clearPlaybackPositions(this.db, [id]);
+    });
   }
 
   /** Wist de gegevens van de kinderen van deze ouder van het toestel, na uitloggen of account verwijderen. */
   async forgetLocal() {
     const ids = this.state.children.map((c) => c.id);
-    this.write(() => this.wis(ids));
+    this.write(async () => {
+      await this.wis(ids);
+      await clearPlaybackPositions(this.db, ids);
+    });
     await this.writes;
+  }
+
+  /** Slaat de positie in het complete audioboek lokaal op en plant een gebundelde sync. */
+  updatePlaybackPosition(childId: string, bookCode: string, positionSeconds: number) {
+    if (this.stopped || positionSeconds < 0) return;
+    if (this.pendingPlayback?.length === 0) this.pendingPlayback = null;
+    this.write(() => saveLocalPlaybackPosition(this.db, childId, bookCode, positionSeconds));
+    this.schedulePlayback(PLAYBACK_DELAY);
   }
 
   /** Verstuurt meteen wat nog niet in de database staat. Geeft true als alles er nu in staat. */
   flush(): Promise<boolean> {
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
+    if (this.playbackTimer) clearTimeout(this.playbackTimer);
+    this.playbackTimer = null;
     // Achter elkaar, nooit twee keer tegelijk.
     this.queue = this.queue.then(() => this.push());
     return this.queue;
@@ -147,8 +185,14 @@ export class Sync {
       await neemServerVoortgangOver(this.db, c.id, c.progress, {});
     }
     const gone = before.children.filter((c) => !server.children.some((s) => s.id === c.id)).map((c) => c.id);
-    if (gone.length) await this.wis(gone);
+    if (gone.length) {
+      await this.wis(gone);
+      await clearPlaybackPositions(this.db, gone);
+      this.pendingPlayback = this.pendingPlayback?.filter((position) => !gone.includes(position.childId)) ?? null;
+    }
     const merged = await this.withLocal(server);
+    if (this.stopped || this.state !== before) return null;
+    await this.syncPlaybackPositions(merged.children.map((child) => child.id));
     if (this.stopped || this.state !== before) return null;
     this.state = this.remote = merged;
     this.save();
@@ -158,7 +202,9 @@ export class Sync {
   stop() {
     this.stopped = true;
     if (this.timer) clearTimeout(this.timer);
+    if (this.playbackTimer) clearTimeout(this.playbackTimer);
     this.timer = null;
+    this.playbackTimer = null;
   }
 
   private schedule(delay: number) {
@@ -169,32 +215,88 @@ export class Sync {
     }, delay);
   }
 
+  private schedulePlayback(delay: number) {
+    if (this.playbackTimer || this.stopped) return;
+    this.playbackTimer = setTimeout(() => {
+      this.playbackTimer = null;
+      void this.flush();
+    }, delay);
+  }
+
   private async push(): Promise<boolean> {
     if (this.stopped) return false;
     try {
       await this.writes;
-      const next = this.state;
-      const ids = new Set(next.children.map((c) => c.id));
-      const dirtySteps = (await onverstuurdeStappen(this.db)).filter((r) => ids.has(r.kind_id));
-      const dirtyListening = (await onverstuurdeLuistertijd(this.db)).filter((r) => ids.has(r.kind_id));
-      const dirtyProgress = (await onverstuurdeVoortgang(this.db)).filter((r) => ids.has(r.kind_id));
-      if (next !== this.remote || dirtySteps.length > 0 || dirtyListening.length > 0 || dirtyProgress.length > 0) {
-        await pushChanges(this.remote, next);
+      if (!this.pendingSnapshot) {
+        const next = this.state;
+        const ids = new Set(next.children.map((c) => c.id));
+        const steps = (await onverstuurdeStappen(this.db)).filter((r) => ids.has(r.kind_id));
+        const listening = (await onverstuurdeLuistertijd(this.db)).filter((r) => ids.has(r.kind_id));
+        const progress = (await onverstuurdeVoortgang(this.db)).filter((r) => ids.has(r.kind_id));
+        if (next !== this.remote || steps.length > 0 || listening.length > 0 || progress.length > 0) {
+          this.pendingSnapshot = { base: this.remote, state: next, steps, listening, progress };
+        }
       }
-      if (dirtySteps.length > 0) await markeerVerstuurd(this.db, dirtySteps);
-      if (dirtyListening.length > 0) await markeerLuistertijdVerstuurd(this.db, dirtyListening);
-      if (dirtyProgress.length > 0) await markeerVoortgangVerstuurd(this.db, dirtyProgress);
-      if (this.remote !== next) {
-        this.remote = next;
+
+      const snapshot = this.pendingSnapshot;
+      if (snapshot) {
+        const merged = await pushChanges(snapshot.base, snapshot.state);
+        await markeerVerstuurd(this.db, snapshot.steps);
+        await markeerLuistertijdVerstuurd(this.db, snapshot.listening);
+        await markeerVoortgangVerstuurd(this.db, snapshot.progress);
+        this.remote = await this.withLocal(merged);
+        this.pendingSnapshot = null;
+        if (this.state === snapshot.state) {
+          this.state = this.remote;
+          this.onMergedState?.(this.remote);
+        }
         this.save();
       }
-      if (this.state !== next) this.schedule(DELAY);
+
+      const childIds = this.state.children.map((child) => child.id);
+      if (!this.pendingPlayback) {
+        const rows = await getPlaybackPositions(this.db, childIds, true);
+        this.pendingPlayback = rows.map((row) => ({
+          childId: row.child_id,
+          bookCode: row.book_code,
+          positionSeconds: row.position_seconds,
+          updatedAt: row.updated_at,
+        }));
+      }
+      const pendingPlayback = this.pendingPlayback;
+      if (pendingPlayback?.length && childIds.length > 0) {
+        const sent = pendingPlayback;
+        const positions = await syncRemotePlayback(childIds, sent);
+        await markPlaybackPositionsSynced(this.db, sent);
+        await mergePlaybackPositions(this.db, positions);
+        this.pendingPlayback = null;
+      } else {
+        this.pendingPlayback = null;
+      }
+
+      if (this.state !== this.remote) this.schedule(DELAY);
+      const stillPending = await getPlaybackPositions(this.db, childIds, true);
+      if (stillPending.length > 0) this.schedulePlayback(PLAYBACK_DELAY);
       return true;
     } catch (e) {
       console.warn('[sync] Remote sync failed; local changes are retained for retry.', e);
       this.schedule(RETRY);
       return false;
     }
+  }
+
+  private async syncPlaybackPositions(childIds: string[]) {
+    if (childIds.length === 0) return;
+    const rows = await getPlaybackPositions(this.db, childIds);
+    const sent = rows.map((row) => ({
+      childId: row.child_id,
+      bookCode: row.book_code,
+      positionSeconds: row.position_seconds,
+      updatedAt: row.updated_at,
+    }));
+    const remote = await syncRemotePlayback(childIds, sent);
+    await markPlaybackPositionsSynced(this.db, sent);
+    await mergePlaybackPositions(this.db, remote);
   }
 
   /** `state` met de stapjes, luistertijd en voortgang uit de database op de telefoon. */

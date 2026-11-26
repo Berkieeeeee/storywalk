@@ -39,9 +39,8 @@ export const MIGRATIONS: string[] = [
   );
   `,
 
-  // 2. Gedownloade audio per hoofdstuk en de luisterpositie per boek. Geen foreign key naar
-  // audioboek of hoofdstuk: die worden bij elke nieuwe versie van audioboeken.ts leeggemaakt en
-  // opnieuw gevuld, en dan zouden alle downloads en posities meegaan.
+  // 2. Legacyhoofdstukaudio en luisterpositie. Migration 7 verwijdert deze tabellen; playback van
+  // een compleet audioboek staat vanaf migration 6 in audiobook_playback_positions.
   `
   CREATE TABLE audiobestand (
     boek TEXT NOT NULL,                            -- code van het audioboek
@@ -223,5 +222,47 @@ export const MIGRATIONS: string[] = [
     PRIMARY KEY (child_id, reward_id)
   );
   CREATE INDEX local_rewards_child_id ON local_child_rewards(child_id);
+  `,
+
+  // 6. Catalogusmetadata, hele-audioboekdownloads en playbackposities uit de NestJS API.
+  `
+  CREATE TABLE audiobook_catalog (
+    code TEXT PRIMARY KEY NOT NULL,
+    remote_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    description TEXT,
+    cover_image_path TEXT,
+    duration_seconds INTEGER NOT NULL CHECK (duration_seconds >= 0),
+    file_size_bytes INTEGER NOT NULL CHECK (file_size_bytes >= 0),
+    cached_at TEXT NOT NULL
+  );
+
+  CREATE TABLE audiobook_downloads (
+    parent_id TEXT NOT NULL,
+    book_code TEXT NOT NULL,
+    local_file_uri TEXT,
+    file_size_bytes INTEGER,
+    downloaded_at TEXT,
+    download_status TEXT NOT NULL DEFAULT 'failed'
+      CHECK (download_status IN ('downloading', 'completed', 'failed')),
+    PRIMARY KEY (parent_id, book_code)
+  );
+
+  CREATE TABLE audiobook_playback_positions (
+    child_id TEXT NOT NULL,
+    book_code TEXT NOT NULL,
+    position_seconds INTEGER NOT NULL DEFAULT 0 CHECK (position_seconds >= 0),
+    updated_at TEXT NOT NULL,
+    sync_status TEXT NOT NULL DEFAULT 'pending' CHECK (sync_status IN ('pending', 'synced')),
+    PRIMARY KEY (child_id, book_code)
+  );
+  CREATE INDEX audiobook_playback_sync ON audiobook_playback_positions(sync_status, child_id);
+  `,
+
+  // 7. Verwijder de oude downloadtabellen met losse hoofdstukbestanden en audio-BLOBs.
+  `
+  DROP TABLE IF EXISTS audio_blob;
+  DROP TABLE IF EXISTS luisterpositie;
+  DROP TABLE IF EXISTS audiobestand;
   `,
 ];

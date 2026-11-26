@@ -10,10 +10,8 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { glyphSources } from '@/components/Glyph';
 import { Loading } from '@/components/ui';
 import { images } from '@/data/images';
-import { getDb } from '@/database/db';
-import { syncBoeken } from '@/database/syncBoeken';
-import { syncMetSupabase } from '@/database/syncSupabase';
 import { LocalDatabase } from '@/db/LocalDatabase';
+import { refreshAudiobookCatalog } from '@/state/audiobooks';
 import { AppStateProvider, useApp } from '@/state/AppState';
 import { colors } from '@/theme';
 
@@ -67,35 +65,17 @@ export default function RootLayout() {
 }
 
 function Navigator() {
-  const { ready, loggedIn, hasPin, setParentUnlocked, state } = useApp();
+  const { ready, loggedIn, hasPin, setParentUnlocked } = useApp();
   const segments = useSegments();
   const first: string | undefined = segments[0];
   const sitemap = useSitemap();
-  const localDb = useSQLiteContext();
-  const childIds = state.children.map((child) => child.id).join('\n');
+  const db = useSQLiteContext();
 
-  // De lokale cache-database (src/database) één keer openen bij het opstarten en de boeken uit
-  // storywalk.db erin zetten (zie src/database/syncBoeken.ts). Dit staat hier en niet
-  // in RootLayout: Navigator draait pas binnen <LocalDatabase>, als storywalk.db klaar is. In de browser
-  // gaan twee databases die tegelijk opstarten mis (expo-sqlite op web), met 'table audiobestand
-  // already exists' en 'cannot start a transaction within a transaction'.
-  // Daarna de luisterposities via de backend synchroniseren. Dat gebeurt ook als kinderen wijzigen.
+  // De catalogus blijft lokaal beschikbaar als het toestel offline gaat.
   useEffect(() => {
-    (async () => {
-      try {
-        await getDb();
-        await syncBoeken(localDb);
-      } catch (e) {
-        console.error('Lokale database openen mislukt:', e);
-        return;
-      }
-      try {
-        await syncMetSupabase(childIds ? childIds.split('\n') : []);
-      } catch (e) {
-        console.warn('Backend-sync van luisterposities mislukt, volgende keer opnieuw:', e);
-      }
-    })();
-  }, [localDb, loggedIn, childIds]);
+    if (!loggedIn) return;
+    refreshAudiobookCatalog(db).catch((e: unknown) => console.warn('Audioboekcatalogus ophalen mislukt:', e));
+  }, [db, loggedIn]);
 
   // Alle schermen die niet open zijn: die vragen om een ingelogde ouder met een pincode.
   const protectedRoutes = useMemo(() => {

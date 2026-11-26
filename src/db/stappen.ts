@@ -2,7 +2,7 @@ import type { SQLiteDatabase } from 'expo-sqlite';
 
 // De stapjes per kind per dag, in de database op de telefoon (zie migratie 3 in migrations.ts).
 // De stappenteller schrijft hierin; src/state/sync.ts zet de dagtotalen mee in de DTO die via de
-// Edge Function naar Supabase gaat, en slaat daar opgehaalde stapjes hier weer lokaal op.
+// NestJS API naar de backend gaat, en slaat daar opgehaalde stapjes hier weer lokaal op.
 //
 // `aantal` is wat deze telefoon weet, `verstuurd` wat er in Supabase staat. Verschillen ze, dan moet
 // die dag nog verstuurd worden.
