@@ -37,6 +37,16 @@ export default function Verhalenplank() {
       <ScrollView contentContainerClassName="gap-[13px] px-6 pt-3.5 pb-5">
         <ChildHeader title="Verhalenplank" subtitle="Een wereld om naar te luisteren" size={28} />
 
+        <PillButton
+          label="Audioboek uploaden"
+          icon="plus-17"
+          variant="secondary"
+          height={46}
+          size={15}
+          className="border border-plank-line"
+          onPress={() => router.push('../upload')}
+        />
+
         <View role="tablist" className="flex-row gap-1 rounded-full bg-plank-card p-[5px]">
           <FilterButton label="Alle verhalen" selected={filter === 'alle'} onPress={() => setFilter('alle')} />
           <FilterButton label={`Van ${child.name} · ${open.length}`} selected={filter === 'open'} onPress={() => setFilter('open')} />

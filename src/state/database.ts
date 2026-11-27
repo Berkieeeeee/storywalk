@@ -120,6 +120,12 @@ export async function getAudiobook(code: string): Promise<AudiobookCatalogDTO> {
   return book;
 }
 
+export async function uploadAudiobook(form: FormData): Promise<AudiobookCatalogDTO> {
+  const book = await requestApi<AudiobookCatalogDTO>('/audiobooks/upload', { method: 'POST', body: form });
+  if (!validAudiobook(book)) throw new AccountError('De backend gaf ongeldige metadata terug na de upload.');
+  return book;
+}
+
 export async function getAudiobookDownloadUrl(code: string): Promise<AudiobookDownloadUrlDTO> {
   const signed = await requestApi<AudiobookDownloadUrlDTO>(`/audiobooks/${encodeURIComponent(code)}/download-url`, { method: 'POST' });
   if (

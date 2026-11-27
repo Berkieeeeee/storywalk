@@ -33,11 +33,12 @@ export async function requestApi<T>(path: string, init?: RequestInit): Promise<T
 
   let response: Response;
   try {
+    const isFormData = typeof FormData !== 'undefined' && init?.body instanceof FormData;
     response = await fetch(`${backendUrl}/api${path}`, {
       ...init,
       headers: {
         Accept: 'application/json',
-        ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
+        ...(init?.body && !isFormData ? { 'Content-Type': 'application/json' } : {}),
         ...init?.headers,
         Authorization: `Bearer ${data.session.access_token}`,
       },

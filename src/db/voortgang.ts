@@ -8,7 +8,7 @@ import type { SQLiteDatabase } from 'expo-sqlite';
 // Anders dan de stapjes telt voortgang niet op, maar wordt hij vervangen. Daarom telt `wijziging` op
 // bij elke wijziging op dit toestel en onthoudt `verstuurd` welke wijziging in Supabase staat.
 
-/** Zoals StoryProgress in src/state/AppState.tsx. */
+/** Zoals StoryProgress in src/state/. */
 export type Voortgang = { chapter: number; bank: number; done: boolean };
 
 export type VoortgangRij = {
