@@ -107,6 +107,13 @@ type Ctx = {
    */
   parentUnlocked: boolean;
   setParentUnlocked: (open: boolean) => void;
+  /**
+   * Voor een systeemvenster dat de app zelf opent, zoals de vraag om de locatie. Op Android geldt zo'n
+   * venster als 'naar de achtergrond', en zonder dit zou de ouderomgeving midden in de vraag op slot
+   * gaan. Blijft de app tijdens het venster langer dan een minuut weg, dan gaat ze bij terugkomst
+   * alsnog op slot.
+   */
+  allowSystemDialog: <T>(show: () => Promise<T>) => Promise<T>;
   /** Tot wanneer (Date.now()) de pincode niet ingevuld mag worden, na te veel foute pogingen. */
   pinLockedUntil: number;
   /** Maakt het account en logt in. Het kind en de pincode komen daarna (zie src/app/index.tsx). */
@@ -152,6 +159,9 @@ function makeChild(id: string, name: string, avatar: AvatarKey): Child {
     stickers: [],
   };
 }
+
+/** Zo lang mag de app tijdens een systeemvenster weg zijn zonder dat de ouderomgeving op slot gaat. */
+const SYSTEM_DIALOG_GRACE_MS = 60_000;
 
 export function AppStateProvider({ children }: { children: React.ReactNode }) {
   const [account, setAccount] = useState<Account | null>(null);
@@ -243,18 +253,38 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   // Login verlopen of ingetrokken: terug naar het begin. Niet-verstuurde wijzigingen en de pincode blijven op het toestel bewaard.
   useEffect(() => onSignedOut(close), [close]);
 
+  // Hoeveel systeemvensters de app nu zelf open heeft (zie allowSystemDialog), en wanneer de app
+  // tijdens zo'n venster naar de achtergrond ging.
+  const systemDialogs = useRef(0);
+  const awayDuringDialog = useRef<number | null>(null);
+
   // Naar de achtergrond: meteen versturen en de ouderomgeving op slot, want wie de telefoon daarna
   // oppakt is misschien het kind. Terug op de voorgrond: de nieuwste gegevens ophalen.
   useEffect(() => {
     const sub = RNAppState.addEventListener('change', (status) => {
-      if (status === 'active') refresh();
-      else if (status === 'background') {
+      if (status === 'active') {
+        // Tijdens een systeemvenster lang weg geweest: misschien is de telefoon weggelegd. Dan alsnog op slot.
+        const since = awayDuringDialog.current;
+        awayDuringDialog.current = null;
+        if (since !== null && Date.now() - since > SYSTEM_DIALOG_GRACE_MS) setParentUnlocked(false);
+        refresh();
+      } else if (status === 'background') {
         sync.current?.flush();
-        setParentUnlocked(false);
+        if (systemDialogs.current > 0) awayDuringDialog.current ??= Date.now();
+        else setParentUnlocked(false);
       }
     });
     return () => sub.remove();
   }, [refresh]);
+
+  const allowSystemDialog = useCallback(async <T,>(show: () => Promise<T>): Promise<T> => {
+    systemDialogs.current += 1;
+    try {
+      return await show();
+    } finally {
+      systemDialogs.current -= 1;
+    }
+  }, []);
 
   useEffect(() => {
     if (account && sync.current?.accountId === account.id) sync.current.update(state);
@@ -276,6 +306,17 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     [updateChild],
   );
 
+  // Een nieuw kind krijgt een lokaal id en staat eerst alleen op het toestel; de sync stuurt het
+  // daarna mee (zie src/state/sync.ts).
+  const addChild = useCallback(
+    async (name: string, avatar: AvatarKey) => {
+      const id = await nieuwLokaalId(db);
+      const child = makeChild(id, name, avatar);
+      setState((s) => ({ ...s, children: [...s.children, child] }));
+    },
+    [db],
+  );
+
   const value = useMemo<Ctx>(
     () => ({
       ready,
@@ -288,6 +329,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       getChild: (id) => state.children.find((c) => c.id === id),
       parentUnlocked,
       setParentUnlocked,
+      allowSystemDialog,
       pinLockedUntil: pinLock.until,
 
       register: async ({ email, password, parentName }) => {
@@ -339,11 +381,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         }
       },
 
-      addChild: async (name, avatar) => {
-        const id = await nieuwLokaalId(db);
-        const child = makeChild(id, name, avatar);
-        setState((s) => ({ ...s, children: [...s.children, child] }));
-      },
+      addChild,
 
       removeChild: async (id) => {
         sync.current?.removedChild(id);
@@ -416,7 +454,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         setHasPin(true);
       },
     }),
-    [ready, account, hasPin, justRegistered, state, parentUnlocked, pinLock, open, close, updateChild, updatePinLock, setPlaybackPosition, addListened, db],
+    [ready, account, hasPin, justRegistered, state, parentUnlocked, pinLock, open, close, updateChild, addChild, updatePinLock, allowSystemDialog, setPlaybackPosition, addListened, db],
   );
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;

@@ -1,4 +1,3 @@
-import { Image } from 'expo-image';
 import React from 'react';
 import { ActivityIndicator, Pressable, Text, TextProps, View } from 'react-native';
 import { Edge, SafeAreaView } from 'react-native-safe-area-context';
@@ -6,6 +5,7 @@ import { Circle } from 'react-native-svg';
 import { avatars, AvatarKey } from '@/data/images';
 import { colors } from '@/theme';
 import { Icon, IconName } from './Icon';
+import { Image } from './NativeWindImage';
 import { Svg } from './NativeWindSvg';
 
 type TxtProps = Omit<TextProps, 'style'> & {
