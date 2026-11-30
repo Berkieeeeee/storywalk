@@ -29,6 +29,7 @@ export default function Ouderomgeving() {
         <Tabs.Screen name="verhalen" options={{ title: 'Verhalen' }} />
         <Tabs.Screen name="locatie" options={{ title: 'Locatie' }} />
         <Tabs.Screen name="overzicht" options={{ title: 'Ouders' }} />
+        <Tabs.Screen name="upload" options={{ title: 'Upload' }} />
       </Tabs>
     </ParentChildContext.Provider>
   );

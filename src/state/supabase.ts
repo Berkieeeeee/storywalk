@@ -2,8 +2,8 @@ import { createClient } from '@supabase/supabase-js';
 import { AppState, Platform } from 'react-native';
 import { authStorage } from './storage';
 
-// De sleutels staan in .env (zie .env.example). De publishable key mag in de app staan:
-// wat een ouder mag zien en wijzigen, regelt de database zelf met Row Level Security.
+// De sleutels staan in .env (zie .env.example). De publishable key wordt alleen gebruikt voor
+// Supabase Auth; appgegevens lopen via de geauthenticeerde NestJS API.
 const url = process.env.EXPO_PUBLIC_SUPABASE_URL;
 const key = process.env.EXPO_PUBLIC_SUPABASE_KEY;
 

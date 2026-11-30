@@ -6,9 +6,8 @@ import { confirm, notify, ParentGate, ParentHeader } from '@/components/ouder';
 import { PillButton, T } from '@/components/plank';
 import { Avatar } from '@/components/ui';
 import { avatars, AvatarKey } from '@/data/images';
-import { stories } from '@/data/stories';
 import { AccountError } from '@/state/accounts';
-import { Child, isUnlocked, progressFor, useApp } from '@/state/AppState';
+import { Child, useApp } from '@/state/AppState';
 import { plank } from '@/theme';
 
 const errorText = (e: unknown) => (e instanceof AccountError ? e.message : 'Er ging iets mis. Probeer het opnieuw.');
@@ -34,7 +33,7 @@ export default function Kindaccount() {
 }
 
 function ChildSettings({ child }: { child: Child }) {
-  const { updateProfile, updateSettings } = useApp();
+  const { audiobooks, updateProfile, updateSettings } = useApp();
   const [name, setName] = useState(child.name);
 
   const saveName = () => {
@@ -66,19 +65,19 @@ function ChildSettings({ child }: { child: Child }) {
       </Card>
 
       <Card title="Verhalen">
-        {stories.map((s) => {
-          const p = progressFor(child, s.id);
+        {audiobooks.map((book) => {
           return (
-            <View key={s.id} className="flex-row justify-between gap-2.5">
+            <View key={book.id} className="flex-row justify-between gap-2.5">
               <T size={14} weight="bold">
-                {s.title}
+                {book.title}
               </T>
               <T size={13} color={plank.accent}>
-                {p.done ? 'Uitgeluisterd' : isUnlocked(child, s) ? `Hoofdstuk ${p.chapter + 1} van ${s.chapters.length}` : `Opent bij ${s.unlockAt} stappen`}
+                Compleet luisterboek
               </T>
             </View>
           );
         })}
+        {audiobooks.length === 0 && <T size={13}>Er staan nog geen luisterboeken in de catalogus.</T>}
       </Card>
 
       <Card title="Stapmeter">

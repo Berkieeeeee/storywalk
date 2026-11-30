@@ -90,7 +90,7 @@ function Navigator() {
     return [...new Set(names)].filter((name) => !listed.has(name));
   }, [sitemap]);
 
-  // Wie de ouderomgeving verlaat, bijvoorbeeld om een verhaal te starten of naar het kindportaal
+  // Wie de ouderomgeving verlaat, bijvoorbeeld om de speler te openen of naar het kindportaal
   // te gaan, moet de volgende keer opnieuw de pincode invullen. Zo komt een kind met 'terug'
   // niet in de ouderomgeving.
   const inParentArea = first !== undefined && PARENT_AREA.includes(first);

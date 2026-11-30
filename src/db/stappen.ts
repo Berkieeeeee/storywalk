@@ -1,8 +1,6 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 
-// De stapjes per kind per dag, in de database op de telefoon (zie migratie 3 in migrations.ts).
-// De stappenteller schrijft hierin; src/state/sync.ts stuurt van hieruit naar Supabase wat daar nog
-// niet staat, en zet hier de stapjes neer die van een ander toestel komen.
+// Step totals per child/day. The future full-audiobook walk gate can use the same local queue and sync.
 //
 // `aantal` is wat deze telefoon weet, `verstuurd` wat er in Supabase staat. Verschillen ze, dan moet
 // die dag nog verstuurd worden.
@@ -23,6 +21,19 @@ export async function telStappen(db: SQLiteDatabase, kindId: string, datum: stri
     datum,
     aantal,
   );
+}
+
+/** Generates a UUID-shaped local identifier without requiring a network request. */
+export async function nieuwLokaalId(db: SQLiteDatabase): Promise<string> {
+  const row = await db.getFirstAsync<{ id: string }>(
+    `SELECT lower(hex(randomblob(4))) || '-' ||
+            lower(hex(randomblob(2))) || '-' ||
+            lower(hex(randomblob(2))) || '-' ||
+            lower(hex(randomblob(2))) || '-' ||
+            lower(hex(randomblob(6))) AS id`,
+  );
+  if (!row?.id) throw new Error('SQLite kon geen lokaal id genereren.');
+  return row.id;
 }
 
 /** De stapjes per dag van deze kinderen. Een kind zonder stapjes krijgt een leeg object. */

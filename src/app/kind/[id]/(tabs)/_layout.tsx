@@ -6,7 +6,7 @@ import { useApp } from '@/state/AppState';
 import { ChildIdContext } from '@/state/ChildId';
 import { colors } from '@/theme';
 
-// Het kindportaal: het avonturenpad, het stickerboek en de schatten.
+// Het kindportaal: het avonturenpad en de schatten.
 export default function Kindportaal() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { getChild } = useApp();
@@ -17,7 +17,6 @@ export default function Kindportaal() {
     <ChildIdContext.Provider value={id}>
       <Tabs tabBar={(props) => <KidTabBar {...props} />} screenOptions={{ headerShown: false, sceneStyle: { backgroundColor: colors.cream } }}>
         <Tabs.Screen name="index" options={{ title: 'Avontuur' }} />
-        <Tabs.Screen name="stickers" options={{ title: 'Stickers' }} />
         <Tabs.Screen name="schatten" options={{ title: 'Schatten' }} />
       </Tabs>
     </ChildIdContext.Provider>

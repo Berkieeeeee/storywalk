@@ -7,7 +7,7 @@ import { ParentGate, ParentHeader } from '@/components/ouder';
 import { PIN_LENGTH, PinDots, PinPad, useWaitSeconds, waitMessage } from '@/components/PinPad';
 import { PillButton, T } from '@/components/plank';
 import { Avatar } from '@/components/ui';
-import { listenTime } from '@/data/stories';
+import { listenTime } from '@/data/tijd';
 import { AccountError } from '@/state/accounts';
 import { Child, todayKey, useApp } from '@/state/AppState';
 import { plank } from '@/theme';
