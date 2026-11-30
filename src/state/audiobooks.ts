@@ -3,23 +3,32 @@ import type { SQLiteDatabase } from 'expo-sqlite';
 import { AccountError, OFFLINE } from './accounts';
 import {
   cacheAudiobook,
-  cacheAudiobookCatalog,
   clearAudiobookDownloads,
   getAudiobookDownload,
   getCachedAudiobook,
+  replaceAudiobookCatalog,
   saveAudiobookDownload,
   setAudiobookDownloadStatus,
 } from '@/db/audiobookStore';
 import { getAudiobook, getAudiobookCatalog, getAudiobookDownloadUrl } from './database';
 
+async function cachedMetadataForStory(db: SQLiteDatabase, code: string) {
+  return getCachedAudiobook(db, code);
+}
+
 export async function refreshAudiobookCatalog(db: SQLiteDatabase) {
   const books = await getAudiobookCatalog();
-  await cacheAudiobookCatalog(db, books);
+  const staleFiles = await replaceAudiobookCatalog(db, books);
+  for (const uri of staleFiles) {
+    await FileSystem.deleteAsync(uri, { idempotent: true }).catch((error: unknown) =>
+      console.warn('Verwijderde audioboekdownload opruimen mislukt:', error),
+    );
+  }
   return books;
 }
 
 export async function resolveAudiobookSource(db: SQLiteDatabase, parentId: string, code: string) {
-  const cachedMetadata = await getCachedAudiobook(db, code);
+  let cachedMetadata = await cachedMetadataForStory(db, code);
   const download = await getAudiobookDownload(db, parentId, code);
   if (download?.local_file_uri) {
     const info = await FileSystem.getInfoAsync(download.local_file_uri);
@@ -29,14 +38,21 @@ export async function resolveAudiobookSource(db: SQLiteDatabase, parentId: strin
   }
 
   let metadata = cachedMetadata;
+  if (!metadata) {
+    await refreshAudiobookCatalog(db);
+    cachedMetadata = await cachedMetadataForStory(db, code);
+    metadata = cachedMetadata;
+  }
   try {
-    metadata = await getAudiobook(code);
+    if (!metadata) throw new AccountError(`Geen catalogusvermelding gevonden voor "${code}".`);
+    metadata = await getAudiobook(metadata.id);
     await cacheAudiobook(db, metadata);
   } catch (error) {
     if (!(error instanceof AccountError) || error.message !== OFFLINE || !cachedMetadata) throw error;
   }
 
-  const signed = await getAudiobookDownloadUrl(code);
+  if (!metadata) throw new AccountError(`Geen catalogusvermelding gevonden voor "${code}".`);
+  const signed = await getAudiobookDownloadUrl(metadata.id);
   return { uri: signed.url, metadata, expiresAt: signed.expiresAt };
 }
 
@@ -48,15 +64,24 @@ export async function downloadAudiobook(db: SQLiteDatabase, parentId: string, co
   const previous = await getAudiobookDownload(db, parentId, code);
   const folder = `${directory}storywalk-audiobooks/`;
   const tempUri = `${folder}${code}-${Date.now()}.download`;
-  const finalUri = `${folder}${code}-${Date.now()}.mp3`;
   await FileSystem.makeDirectoryAsync(folder, { intermediates: true });
   await setAudiobookDownloadStatus(db, parentId, code, 'downloading');
+  let finalUri: string | null = null;
   let saved = false;
 
   try {
-    const metadata = await getAudiobook(code);
+    let metadata = await cachedMetadataForStory(db, code);
+    if (!metadata) {
+      await refreshAudiobookCatalog(db);
+      metadata = await cachedMetadataForStory(db, code);
+    }
+    if (!metadata) throw new AccountError(`Geen catalogusvermelding gevonden voor "${code}".`);
+    metadata = await getAudiobook(metadata.id);
     await cacheAudiobook(db, metadata);
-    const { url } = await getAudiobookDownloadUrl(code);
+    const { url } = await getAudiobookDownloadUrl(metadata.id);
+    const extension = new URL(url).pathname.match(/\.(mp3|m4a|aac)$/i)?.[1]?.toLowerCase();
+    if (!extension) throw new Error('De downloadlink verwijst niet naar een ondersteund audiobestand.');
+    finalUri = `${folder}${code}-${Date.now()}.${extension}`;
     const result = await FileSystem.downloadAsync(url, tempUri).catch(() => {
       throw new Error('Audioboek downloaden mislukt. Controleer je verbinding en probeer het opnieuw.');
     });
@@ -78,7 +103,7 @@ export async function downloadAudiobook(db: SQLiteDatabase, parentId: string, co
     await FileSystem.deleteAsync(tempUri, { idempotent: true }).catch((cleanupError: unknown) =>
       console.warn('Tijdelijk audiobestand opruimen mislukt:', cleanupError),
     );
-    if (!saved) {
+    if (!saved && finalUri) {
       await FileSystem.deleteAsync(finalUri, { idempotent: true }).catch((cleanupError: unknown) =>
         console.warn('Onvolledige audioboekdownload opruimen mislukt:', cleanupError),
       );

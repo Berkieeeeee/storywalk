@@ -3,10 +3,11 @@ import { useSQLiteContext } from 'expo-sqlite';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState as RNAppState } from 'react-native';
 import type { AvatarKey } from '@/data/images';
-import { stories, Story } from '@/data/stories';
+import { getCachedAudiobookCatalog } from '@/db/audiobookStore';
 import { nieuwLokaalId } from '@/db/stappen';
+import type { AudiobookCatalogDTO } from './dto';
 import { Account, checkPassword, createAccount, currentAccount, onSignedOut, removeAccount, signIn, signOut } from './accounts';
-import { clearDownloadedAudiobooks } from './audiobooks';
+import { clearDownloadedAudiobooks, refreshAudiobookCatalog as fetchAudiobookCatalog } from './audiobooks';
 import { clearCache, deletePin, getPin, loadCache, loadPinLock, NO_PIN_LOCK, PinLock, savePinLock, setPin } from './storage';
 import { Sync } from './sync';
 
@@ -16,10 +17,9 @@ export type ChildSettings = {
   fastTasks: boolean;
 };
 
+/** Legacy gameplay state kept in local snapshots for migration compatibility. */
 export type StoryProgress = {
-  /** Index van het hoofdstuk dat als volgende wordt voorgelezen. */
   chapter: number;
-  /** Stapjes gezet sinds het vorige hoofdstuk. */
   bank: number;
   done: boolean;
 };
@@ -30,11 +30,11 @@ export type Child = {
   avatar: AvatarKey;
   settings: ChildSettings;
   totalSteps: number;
-  /** Stapjes per dag, sleutel is YYYY-MM-DD. */
+  /** Legacy step totals per day, keyed by YYYY-MM-DD. */
   days: Record<string, number>;
   /** Seconden voorgelezen per dag, sleutel is YYYY-MM-DD. */
   listened: Record<string, number>;
-  /** Verhalen waarvoor het kind het scherm 'Hoera, een nieuw verhaal!' al heeft gezien. */
+  /** Legacy story unlock data. */
   seenUnlocks: string[];
   activeStoryId: string;
   progress: Record<string, StoryProgress>;
@@ -57,27 +57,9 @@ export function todayKey(date = new Date()) {
   return `${y}-${m}-${d}`;
 }
 
-export function progressFor(child: Child, storyId: string): StoryProgress {
-  return child.progress[storyId] ?? { chapter: 0, bank: 0, done: false };
-}
-
-export function isUnlocked(child: Child, story: Story) {
-  return child.totalSteps >= story.unlockAt;
-}
-
 /** Het kindportaal van een kind. De gegenereerde routetypes kennen /kind/[id] niet, omdat de tabs in een groep staan. */
 export function kindportaal(childId: string) {
   return `/kind/${childId}` as Href;
-}
-
-/** Een verhaal dat net is opengegaan en nog niet is gevierd. */
-export function newlyUnlocked(child: Child) {
-  return stories.find((s) => s.unlockAt > 0 && isUnlocked(child, s) && !child.seenUnlocks.includes(s.id));
-}
-
-/** Het eerstvolgende verhaal dat nog op slot zit. */
-export function nextLocked(child: Child) {
-  return stories.filter((s) => !isUnlocked(child, s)).sort((a, b) => a.unlockAt - b.unlockAt)[0];
 }
 
 /** Na elke 5 foute pincodes achter elkaar moet je wachten: 30 seconden, dan steeds twee keer zo lang, tot 15 minuten. */
@@ -100,6 +82,10 @@ type Ctx = {
   /** Het account is zojuist gemaakt; de ouder voegt nu een kind toe en kiest een pincode. Wordt niet bewaard. */
   justRegistered: boolean;
   state: State;
+  audiobooks: AudiobookCatalogDTO[];
+  audiobooksLoading: boolean;
+  audiobooksError: string | null;
+  refreshAudiobooks: () => Promise<void>;
   getChild: (id: string) => Child | undefined;
   /**
    * Of de ouderomgeving met de pincode is geopend. Wordt niet bewaard, en gaat weer op slot zodra je
@@ -133,10 +119,7 @@ type Ctx = {
   addSteps: (id: string, steps: number) => void;
   addListened: (id: string, seconds: number) => void;
   setPlaybackPosition: (childId: string, bookCode: string, positionSeconds: number) => void;
-  markUnlockSeen: (id: string, storyId: string) => void;
-  setActiveStory: (id: string, storyId: string) => void;
-  completeChapter: (id: string) => void;
-  restartStory: (id: string, storyId: string) => void;
+  setActiveAudiobook: (id: string, audiobookId: string) => void;
   /** Of dit de pincode is. Telt foute pogingen; tijdens de wachttijd is het antwoord altijd nee. */
   verifyPin: (pin: string) => Promise<boolean>;
   changePin: (pin: string) => Promise<void>;
@@ -144,7 +127,7 @@ type Ctx = {
 
 const AppContext = createContext<Ctx | null>(null);
 
-function makeChild(id: string, name: string, avatar: AvatarKey): Child {
+function makeChild(id: string, name: string, avatar: AvatarKey, audiobookId: string | null): Child {
   return {
     id,
     name,
@@ -153,8 +136,8 @@ function makeChild(id: string, name: string, avatar: AvatarKey): Child {
     totalSteps: 0,
     days: {},
     listened: {},
-    seenUnlocks: stories.filter((s) => s.unlockAt === 0).map((s) => s.id),
-    activeStoryId: stories[0].id,
+    seenUnlocks: [],
+    activeStoryId: audiobookId ?? '',
     progress: {},
     stickers: [],
   };
@@ -166,6 +149,9 @@ const SYSTEM_DIALOG_GRACE_MS = 60_000;
 export function AppStateProvider({ children }: { children: React.ReactNode }) {
   const [account, setAccount] = useState<Account | null>(null);
   const [state, setState] = useState<State>(emptyState);
+  const [audiobooks, setAudiobooks] = useState<AudiobookCatalogDTO[]>([]);
+  const [audiobooksLoading, setAudiobooksLoading] = useState(false);
+  const [audiobooksError, setAudiobooksError] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
   const [hasPin, setHasPin] = useState(false);
   const [justRegistered, setJustRegistered] = useState(false);
@@ -175,9 +161,30 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   const pinLockRef = useRef<PinLock>(NO_PIN_LOCK);
   // Houdt de gegevens van de ingelogde ouder gelijk met de database.
   const sync = useRef<Sync | null>(null);
-  // De database op de telefoon (SQLite, zie src/db/LocalDatabase.tsx); daarin staan onder meer de
-  // stapjes, de luistertijd en de voortgang.
+  // De database op de telefoon (SQLite, zie src/db/LocalDatabase.tsx) bewaart de offline snapshot,
+  // catalogusmetadata en luisterposities.
   const db = useSQLiteContext();
+
+  const refreshAudiobooks = useCallback(async () => {
+    let cached: AudiobookCatalogDTO[] = [];
+    setAudiobooksError(null);
+    setAudiobooksLoading(true);
+    try {
+      cached = await getCachedAudiobookCatalog(db);
+      setAudiobooks(cached);
+      setAudiobooks(await fetchAudiobookCatalog(db));
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : 'Onbekende fout.';
+      setAudiobooksError(
+        cached.length > 0
+          ? `De catalogus kon niet worden bijgewerkt; opgeslagen luisterboeken worden getoond. ${detail}`
+          : `De catalogus kon niet worden opgehaald. ${detail}`,
+      );
+      console.warn('[audiobooks] Live catalog refresh failed.', error);
+    } finally {
+      setAudiobooksLoading(false);
+    }
+  }, [db]);
 
   const updatePinLock = useCallback((accountId: string, lock: PinLock) => {
     pinLockRef.current = lock;
@@ -253,6 +260,11 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   // Login verlopen of ingetrokken: terug naar het begin. Niet-verstuurde wijzigingen en de pincode blijven op het toestel bewaard.
   useEffect(() => onSignedOut(close), [close]);
 
+  useEffect(() => {
+    if (!account) return;
+    void refreshAudiobooks();
+  }, [account, refreshAudiobooks]);
+
   // Hoeveel systeemvensters de app nu zelf open heeft (zie allowSystemDialog), en wanneer de app
   // tijdens zo'n venster naar de achtergrond ging.
   const systemDialogs = useRef(0);
@@ -296,6 +308,19 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   const setPlaybackPosition = useCallback((childId: string, bookCode: string, positionSeconds: number) => {
     sync.current?.updatePlaybackPosition(childId, bookCode, positionSeconds);
   }, []);
+  const addSteps = useCallback(
+    (id: string, steps: number) => {
+      if (steps <= 0) return;
+      const key = todayKey();
+      sync.current?.addSteps(id, key, steps);
+      updateChild(id, (child) => ({
+        ...child,
+        totalSteps: child.totalSteps + steps,
+        days: { ...child.days, [key]: (child.days[key] ?? 0) + steps },
+      }));
+    },
+    [updateChild],
+  );
   const addListened = useCallback(
     (id: string, seconds: number) => {
       if (seconds <= 0) return;
@@ -311,10 +336,10 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   const addChild = useCallback(
     async (name: string, avatar: AvatarKey) => {
       const id = await nieuwLokaalId(db);
-      const child = makeChild(id, name, avatar);
+      const child = makeChild(id, name, avatar, audiobooks[0]?.id ?? null);
       setState((s) => ({ ...s, children: [...s.children, child] }));
     },
-    [db],
+    [audiobooks, db],
   );
 
   const value = useMemo<Ctx>(
@@ -326,6 +351,10 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       hasPin,
       justRegistered,
       state,
+      audiobooks,
+      audiobooksLoading,
+      audiobooksError,
+      refreshAudiobooks,
       getChild: (id) => state.children.find((c) => c.id === id),
       parentUnlocked,
       setParentUnlocked,
@@ -338,6 +367,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
           await open(acc, true, true);
         } catch (e) {
           // De login bestaat nu wel. Bij een nieuwe poging met hetzelfde wachtwoord gaat createAccount daarmee verder.
+          console.error('[account] Registration succeeded, but app setup failed.', e);
           await signOut();
           throw e;
         }
@@ -348,6 +378,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         try {
           await open(acc, true);
         } catch (e) {
+          console.error('[account] Sign-in succeeded, but app setup failed.', e);
           await signOut();
           throw e;
         }
@@ -392,51 +423,13 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
 
       updateSettings: (id, patch) => updateChild(id, (c) => ({ ...c, settings: { ...c.settings, ...patch } })),
 
-      addSteps: (id, steps) => {
-        if (steps <= 0) return;
-        const key = todayKey();
-        // De stapjes gaan naar de database op de telefoon en van daaruit naar Supabase (zie sync.ts).
-        sync.current?.addSteps(id, key, steps);
-        updateChild(id, (c) => {
-          const p = progressFor(c, c.activeStoryId);
-          return {
-            ...c,
-            totalSteps: c.totalSteps + steps,
-            days: { ...c.days, [key]: (c.days[key] ?? 0) + steps },
-            progress: p.done ? c.progress : { ...c.progress, [c.activeStoryId]: { ...p, bank: p.bank + steps } },
-          };
-        });
-      },
+      addSteps,
 
       addListened,
 
       setPlaybackPosition,
 
-      markUnlockSeen: (id, storyId) =>
-        updateChild(id, (c) => (c.seenUnlocks.includes(storyId) ? c : { ...c, seenUnlocks: [...c.seenUnlocks, storyId] })),
-
-      setActiveStory: (id, storyId) => updateChild(id, (c) => ({ ...c, activeStoryId: storyId })),
-
-      completeChapter: (id) =>
-        updateChild(id, (c) => {
-          const story = stories.find((s) => s.id === c.activeStoryId);
-          if (!story) return c;
-          const p = progressFor(c, story.id);
-          const next = p.chapter + 1;
-          const done = next >= story.chapters.length;
-          return {
-            ...c,
-            progress: { ...c.progress, [story.id]: { chapter: done ? p.chapter : next, bank: 0, done } },
-            stickers: done && !c.stickers.includes(story.id) ? [...c.stickers, story.id] : c.stickers,
-          };
-        }),
-
-      restartStory: (id, storyId) =>
-        updateChild(id, (c) => ({
-          ...c,
-          activeStoryId: storyId,
-          progress: { ...c.progress, [storyId]: { chapter: 0, bank: 0, done: false } },
-        })),
+      setActiveAudiobook: (id, audiobookId) => updateChild(id, (c) => ({ ...c, activeStoryId: audiobookId })),
 
       verifyPin: async (pin) => {
         if (!account || Date.now() < pinLockRef.current.until) return false;
@@ -454,7 +447,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         setHasPin(true);
       },
     }),
-    [ready, account, hasPin, justRegistered, state, parentUnlocked, pinLock, open, close, updateChild, addChild, updatePinLock, allowSystemDialog, setPlaybackPosition, addListened, db],
+    [ready, account, hasPin, justRegistered, state, audiobooks, audiobooksLoading, audiobooksError, refreshAudiobooks, parentUnlocked, pinLock, open, close, updateChild, addChild, updatePinLock, allowSystemDialog, setPlaybackPosition, addSteps, addListened, db],
   );
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;

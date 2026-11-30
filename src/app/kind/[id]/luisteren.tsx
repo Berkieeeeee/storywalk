@@ -8,25 +8,24 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Glyph } from '@/components/Glyph';
 import { Image } from '@/components/NativeWindImage';
 import { PillButton, ProgressBar, RoundButton, T } from '@/components/plank';
-import { images } from '@/data/images';
-import { clock, stories } from '@/data/stories';
+import { clock } from '@/data/tijd';
 import { getAudiobookDownload, getPlaybackPosition } from '@/db/audiobookStore';
 import { downloadAudiobook, resolveAudiobookSource } from '@/state/audiobooks';
-import { progressFor, todayKey, useApp } from '@/state/AppState';
+import { todayKey, useApp } from '@/state/AppState';
 import { plank } from '@/theme';
 
 const SKIP_SECONDS = 15;
 const SAVE_INTERVAL_SECONDS = 5;
 
 export default function Luisterboek() {
-  const { id } = useLocalSearchParams<{ id: string }>();
-  const { accountId, addListened, completeChapter, getChild, setPlaybackPosition } = useApp();
+  const { id, bookId } = useLocalSearchParams<{ id: string; bookId?: string }>();
+  const { accountId, addListened, audiobooks, audiobooksLoading, getChild, setPlaybackPosition } = useApp();
   const focused = useIsFocused();
   const db = useSQLiteContext();
   const child = getChild(id);
   const childId = child?.id;
-  const story = stories.find((item) => item.id === child?.activeStoryId) ?? stories[0];
-  const progress = child ? progressFor(child, story.id) : null;
+  const book = audiobooks.find((item) => item.id === (bookId || child?.activeStoryId));
+  const bookCode = book?.id ?? '';
   const [source, setSource] = useState<{ uri: string; expiresAt: string | null; title: string; durationSeconds: number } | null>(null);
   const [startAt, setStartAt] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -53,14 +52,21 @@ export default function Luisterboek() {
 
   useEffect(() => {
     if (!child || !accountId) return;
+    if (!book) {
+      if (!audiobooksLoading) {
+        setError('Dit luisterboek staat niet meer in de catalogus.');
+        setLoading(false);
+      }
+      return;
+    }
     let active = true;
     setLoading(true);
     setError(null);
     setSource(null);
     preparedUri.current = null;
     (async () => {
-      const saved = await getPlaybackPosition(db, child.id, story.id);
-      const previousDownload = await getAudiobookDownload(db, accountId, story.id);
+      const saved = await getPlaybackPosition(db, child.id, bookCode);
+      const previousDownload = await getAudiobookDownload(db, accountId, bookCode);
       let hasDownload = false;
       if (previousDownload?.local_file_uri) {
         const info = await FileSystem.getInfoAsync(previousDownload.local_file_uri);
@@ -73,12 +79,12 @@ export default function Luisterboek() {
       lastListenedSecond.current = position;
       lastSavedSecond.current = position;
       setDownloaded(hasDownload);
-      const resolved = await resolveAudiobookSource(db, accountId, story.id);
+      const resolved = await resolveAudiobookSource(db, accountId, bookCode);
       if (!active) return;
       setSource({
         uri: resolved.uri,
         expiresAt: resolved.expiresAt,
-        title: resolved.metadata?.title ?? story.title,
+        title: resolved.metadata?.title ?? book.title,
         durationSeconds: resolved.metadata?.durationSeconds ?? 0,
       });
       finishHandled.current = false;
@@ -91,7 +97,7 @@ export default function Luisterboek() {
     return () => {
       active = false;
     };
-  }, [accountId, child?.id, db, id, reload, story.id]);
+  }, [accountId, audiobooksLoading, book, bookCode, child?.id, db, id, reload]);
 
   useEffect(() => {
     if (!source || !status.isLoaded || !focused || preparedUri.current === source.uri) return;
@@ -123,7 +129,7 @@ export default function Luisterboek() {
   }, [focused]);
 
   useEffect(() => {
-    if (!childId || !status.isLoaded) return;
+    if (!childId || !bookCode || !status.isLoaded) return;
     const second = Math.floor(status.currentTime);
     const delta = second - lastListenedSecond.current;
     if (status.playing && delta > 0 && delta <= 2) {
@@ -139,24 +145,20 @@ export default function Luisterboek() {
     lastListenedSecond.current = second;
     if (second - lastSavedSecond.current >= SAVE_INTERVAL_SECONDS) {
       lastSavedSecond.current = second;
-      setPlaybackPosition(childId, story.id, second);
+      setPlaybackPosition(childId, bookCode, second);
     }
-  }, [addListened, childId, setPlaybackPosition, status.currentTime, status.isLoaded, status.playing, story.id]);
+  }, [addListened, bookCode, childId, setPlaybackPosition, status.currentTime, status.isLoaded, status.playing]);
 
   useEffect(() => {
-    if (!status.didJustFinish || !childId) return;
+    if (!status.didJustFinish || !childId || !bookCode) return;
     if (finishHandled.current) return;
     finishHandled.current = true;
     player.pause();
     void player.seekTo(0);
-    setPlaybackPosition(childId, story.id, 0);
+    setPlaybackPosition(childId, bookCode, 0);
     lastListenedSecond.current = 0;
     lastSavedSecond.current = 0;
-    if (progress && !progress.done) {
-      for (let chapter = progress.chapter; chapter < story.chapters.length; chapter++) completeChapter(childId);
-      router.replace({ pathname: '/kind/[id]/beloning', params: { id: childId, story: story.id } });
-    }
-  }, [childId, completeChapter, player, progress, setPlaybackPosition, status.didJustFinish, story.chapters.length, story.id]);
+  }, [bookCode, childId, player, setPlaybackPosition, status.didJustFinish]);
 
   useEffect(() => {
     if (!status.error) return;
@@ -167,28 +169,38 @@ export default function Luisterboek() {
   useEffect(
     () => () => {
       player.pause();
-      if (childId) {
-        setPlaybackPosition(childId, story.id, Math.floor(player.currentTime));
+      if (childId && bookCode) {
+        setPlaybackPosition(childId, bookCode, Math.floor(player.currentTime));
         if (listenedBuffer.current > 0) {
           addListened(childId, listenedBuffer.current);
           listenedBuffer.current = 0;
         }
       }
     },
-    [addListened, childId, player, setPlaybackPosition, story.id],
+    [addListened, bookCode, childId, player, setPlaybackPosition],
   );
 
   if (!child) return <Redirect href="/kind" />;
+  if (!book) {
+    return (
+      <SafeAreaView className="flex-1 items-center justify-center bg-plank-paper px-6">
+        <T size={16} color={plank.title} center>
+          {audiobooksLoading ? 'De luisterboeken worden geladen…' : 'Dit luisterboek staat niet meer in de catalogus.'}
+        </T>
+        <PillButton label="Terug" variant="secondary" height={44} size={15} onPress={() => router.back()} />
+      </SafeAreaView>
+    );
+  }
 
   const duration = status.duration || source?.durationSeconds || 0;
   const elapsed = Math.min(duration, status.currentTime);
-  const today = child.days[todayKey()] ?? 0;
+  const stepsToday = child.days[todayKey()] ?? 0;
 
   function persistPosition() {
     if (!child) return;
     const second = Math.max(0, Math.floor(player.currentTime));
     lastSavedSecond.current = second;
-    setPlaybackPosition(child.id, story.id, second);
+    setPlaybackPosition(child.id, bookCode, second);
   }
 
   const togglePlay = () => {
@@ -225,7 +237,7 @@ export default function Luisterboek() {
     void player.seekTo(target).then(() => {
       lastListenedSecond.current = target;
       lastSavedSecond.current = target;
-      setPlaybackPosition(child.id, story.id, target);
+      setPlaybackPosition(child.id, bookCode, target);
     }).catch((e: unknown) => {
       console.warn('Audioboekpositie wijzigen mislukt:', e);
       setError('De luisterpositie kon niet worden gewijzigd.');
@@ -249,7 +261,7 @@ export default function Luisterboek() {
     try {
       const position = Math.floor(status.currentTime);
       const wasPlaying = status.playing;
-      await downloadAudiobook(db, accountId, story.id);
+      await downloadAudiobook(db, accountId, bookCode);
       setDownloaded(true);
       positionOverride.current = position;
       setStartAt(position);
@@ -285,11 +297,17 @@ export default function Luisterboek() {
           <View className="w-11" />
         </View>
 
-        <Image source={images[story.cover]} className="h-[282px] w-[282px] rounded-[14px]" contentFit="cover" accessibilityLabel={story.title} />
+        {book.coverImagePath?.startsWith('http') ? (
+          <Image source={{ uri: book.coverImagePath }} className="h-[282px] w-[282px] rounded-[14px]" contentFit="cover" accessibilityLabel={book.title} />
+        ) : (
+          <View className="h-[282px] w-[282px] items-center justify-center rounded-[14px] bg-plank-card">
+            <Glyph name="book-open-22" size={48} />
+          </View>
+        )}
 
         <View className="self-stretch gap-1.5">
           <T size={27} weight="extra" color={plank.title} center>
-            {source?.title ?? story.title}
+            {source?.title ?? book.title}
           </T>
           <T size={16} center>
             Eén compleet luisterboek
@@ -346,7 +364,7 @@ export default function Luisterboek() {
           <Glyph name="footprints-28" />
           <View className="flex-1 gap-0.5">
             <T size={20} weight="extra" color={plank.title}>
-              {today} stappen
+              {stepsToday} stappen
             </T>
             <T size={13} color={plank.accent}>
               Vandaag · doel {child.settings.dailyGoal}

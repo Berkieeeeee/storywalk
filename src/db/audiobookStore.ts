@@ -1,5 +1,13 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
-import type { AudiobookCatalogDTO, PlaybackPositionDTO } from '@/state/dto';
+import type { AudiobookCatalogDTO } from '@/state/dto';
+import { withSerializedTransaction } from './transactions';
+
+export type LocalPlaybackPosition = {
+  childId: string;
+  bookCode: string;
+  positionSeconds: number;
+  updatedAt: string;
+};
 
 type AudiobookDownload = {
   local_file_uri: string | null;
@@ -18,46 +26,92 @@ type PlaybackRow = {
 
 const placeholders = (count: number) => Array.from({ length: count }, () => '?').join(', ');
 
+async function writeAudiobookCatalog(db: SQLiteDatabase, books: AudiobookCatalogDTO[], cachedAt: string) {
+  for (const book of books) {
+    await db.runAsync(
+      `INSERT INTO audiobook_catalog (
+         code, remote_id, title, description, cover_image_path, duration_seconds, file_size_bytes, cached_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(code) DO UPDATE SET
+         remote_id = excluded.remote_id,
+         title = excluded.title,
+         description = excluded.description,
+         cover_image_path = excluded.cover_image_path,
+         duration_seconds = excluded.duration_seconds,
+         file_size_bytes = excluded.file_size_bytes,
+         cached_at = excluded.cached_at`,
+      book.id,
+      book.id,
+      book.title,
+      book.description,
+      book.coverImagePath,
+      book.durationSeconds,
+      book.fileSizeBytes,
+      cachedAt,
+    );
+  }
+}
+
 export async function cacheAudiobookCatalog(db: SQLiteDatabase, books: AudiobookCatalogDTO[]) {
   const cachedAt = new Date().toISOString();
-  await db.withTransactionAsync(async () => {
-    for (const book of books) {
-      await db.runAsync(
-        `INSERT INTO audiobook_catalog (
-           code, remote_id, title, description, cover_image_path, duration_seconds, file_size_bytes, cached_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT(code) DO UPDATE SET
-           remote_id = excluded.remote_id,
-           title = excluded.title,
-           description = excluded.description,
-           cover_image_path = excluded.cover_image_path,
-           duration_seconds = excluded.duration_seconds,
-           file_size_bytes = excluded.file_size_bytes,
-           cached_at = excluded.cached_at`,
-        book.code,
-        book.id,
-        book.title,
-        book.description,
-        book.coverImagePath,
-        book.durationSeconds,
-        book.fileSizeBytes,
-        cachedAt,
-      );
+  await withSerializedTransaction(db, () => writeAudiobookCatalog(db, books, cachedAt));
+}
+
+export async function replaceAudiobookCatalog(db: SQLiteDatabase, books: AudiobookCatalogDTO[]) {
+  const cachedAt = new Date().toISOString();
+  return withSerializedTransaction(db, async () => {
+    const ids = books.map((book) => book.id);
+    const staleDownloads = ids.length
+      ? await db.getAllAsync<{ local_file_uri: string | null }>(
+          `SELECT local_file_uri FROM audiobook_downloads WHERE book_code NOT IN (${placeholders(ids.length)})`,
+          ids,
+        )
+      : await db.getAllAsync<{ local_file_uri: string | null }>('SELECT local_file_uri FROM audiobook_downloads');
+    if (ids.length) {
+      await db.runAsync(`DELETE FROM audiobook_downloads WHERE book_code NOT IN (${placeholders(ids.length)})`, ids);
+      await db.runAsync(`DELETE FROM audiobook_playback_positions WHERE book_code NOT IN (${placeholders(ids.length)})`, ids);
+    } else {
+      await db.runAsync('DELETE FROM audiobook_downloads');
+      await db.runAsync('DELETE FROM audiobook_playback_positions');
     }
+    await db.runAsync('DELETE FROM audiobook_catalog');
+    await writeAudiobookCatalog(db, books, cachedAt);
+    return staleDownloads.flatMap((row) => (row.local_file_uri ? [row.local_file_uri] : []));
   });
+}
+
+export function getCachedAudiobookCatalog(db: SQLiteDatabase) {
+  return db.getAllAsync<AudiobookCatalogDTO>(
+    `SELECT remote_id AS id, title, description, cover_image_path AS coverImagePath,
+            duration_seconds AS durationSeconds, file_size_bytes AS fileSizeBytes
+       FROM audiobook_catalog
+      WHERE code = remote_id
+      ORDER BY title COLLATE NOCASE`,
+  );
 }
 
 export async function cacheAudiobook(db: SQLiteDatabase, book: AudiobookCatalogDTO) {
   await cacheAudiobookCatalog(db, [book]);
 }
 
-export function getCachedAudiobook(db: SQLiteDatabase, code: string) {
+export async function getCachedAudiobook(db: SQLiteDatabase, code: string) {
   return db.getFirstAsync<AudiobookCatalogDTO>(
-    `SELECT remote_id AS id, code, title, description, cover_image_path AS coverImagePath,
+    `SELECT remote_id AS id, title, description, cover_image_path AS coverImagePath,
             duration_seconds AS durationSeconds, file_size_bytes AS fileSizeBytes
-       FROM audiobook_catalog WHERE code = ?`,
+       FROM audiobook_catalog WHERE code = ? OR remote_id = ? LIMIT 1`,
+    code,
     code,
   );
+}
+
+export async function getAudiobookIdMap(db: SQLiteDatabase) {
+  const rows = await db.getAllAsync<{ code: string; remote_id: string }>('SELECT code, remote_id FROM audiobook_catalog ORDER BY (code = remote_id) DESC');
+  const byCode = new Map(rows.map((row) => [row.code, row.remote_id]));
+  const byId = new Map<string, string>();
+  for (const row of rows) {
+    if (!byId.has(row.remote_id)) byId.set(row.remote_id, row.code);
+  }
+  return { byCode, byId };
 }
 
 export function getAudiobookDownload(db: SQLiteDatabase, parentId: string, code: string) {
@@ -150,7 +204,7 @@ export async function getPlaybackPositions(db: SQLiteDatabase, childIds: string[
   );
 }
 
-export async function markPlaybackPositionsSynced(db: SQLiteDatabase, positions: PlaybackPositionDTO[]) {
+export async function markPlaybackPositionsSynced(db: SQLiteDatabase, positions: LocalPlaybackPosition[]) {
   for (const position of positions) {
     await db.runAsync(
       `UPDATE audiobook_playback_positions SET sync_status = 'synced'
@@ -163,7 +217,7 @@ export async function markPlaybackPositionsSynced(db: SQLiteDatabase, positions:
   }
 }
 
-export async function mergePlaybackPositions(db: SQLiteDatabase, positions: PlaybackPositionDTO[]) {
+export async function mergePlaybackPositions(db: SQLiteDatabase, positions: LocalPlaybackPosition[]) {
   for (const remote of positions) {
     const local = await getPlaybackPosition(db, remote.childId, remote.bookCode);
     if (local && Date.parse(local.updated_at) >= Date.parse(remote.updatedAt)) continue;

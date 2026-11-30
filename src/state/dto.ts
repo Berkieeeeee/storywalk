@@ -15,12 +15,11 @@ export type ChildDTO = {
   daily_goal: number;
   balance_tasks: boolean;
   fast_tasks: boolean;
-  active_audiobook_code: string | null;
+  active_audiobook_id: string | null;
 };
 
 export type AudiobookDTO = {
   id: string;
-  code: string;
   title: string;
   description: string | null;
   cover_image_path: string | null;
@@ -109,7 +108,7 @@ export type AppStateDTO = {
     days: Record<string, number>;
     listened: Record<string, number>;
     seenUnlocks: string[];
-    activeStoryId: string;
+    activeStoryId: string | null;
     progress: Record<string, { chapter: number; bank: number; done: boolean }>;
     stickers: string[];
   }>;
@@ -124,7 +123,7 @@ export type SyncRequestDTO =
 
 export type PlaybackPositionDTO = {
   childId: string;
-  bookCode: string;
+  audiobookId: string;
   positionSeconds: number;
   updatedAt: string;
 };
@@ -137,7 +136,6 @@ export type SyncResponseDTO = {
 
 export type AudiobookCatalogDTO = {
   id: string;
-  code: string;
   title: string;
   description: string | null;
   coverImagePath: string | null;

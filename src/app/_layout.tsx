@@ -3,7 +3,6 @@ import { Fredoka_600SemiBold, Fredoka_700Bold, useFonts } from '@expo-google-fon
 import { Nunito_500Medium, Nunito_600SemiBold, Nunito_700Bold, Nunito_800ExtraBold, Nunito_900Black } from '@expo-google-fonts/nunito';
 import { Asset } from 'expo-asset';
 import { Stack, useSegments, useSitemap } from 'expo-router';
-import { useSQLiteContext } from 'expo-sqlite';
 import { StatusBar } from 'expo-status-bar';
 import React, { useEffect, useMemo, useState } from 'react';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -11,7 +10,6 @@ import { Loading } from '@/components/ui';
 import { images, modelFiles } from '@/data/images';
 import { maakLokaleKopieen } from '@/data/lokaleKopie';
 import { LocalDatabase } from '@/db/LocalDatabase';
-import { refreshAudiobookCatalog } from '@/state/audiobooks';
 import { AppStateProvider, useApp } from '@/state/AppState';
 import { colors } from '@/theme';
 
@@ -84,13 +82,6 @@ function Navigator() {
   const segments = useSegments();
   const first: string | undefined = segments[0];
   const sitemap = useSitemap();
-  const db = useSQLiteContext();
-
-  // De catalogus blijft lokaal beschikbaar als het toestel offline gaat.
-  useEffect(() => {
-    if (!loggedIn) return;
-    refreshAudiobookCatalog(db).catch((e: unknown) => console.warn('Audioboekcatalogus ophalen mislukt:', e));
-  }, [db, loggedIn]);
 
   // Alle schermen die niet open zijn: die vragen om een ingelogde ouder met een pincode.
   const protectedRoutes = useMemo(() => {
@@ -99,7 +90,7 @@ function Navigator() {
     return [...new Set(names)].filter((name) => !listed.has(name));
   }, [sitemap]);
 
-  // Wie de ouderomgeving verlaat, bijvoorbeeld om een verhaal te starten of naar het kindportaal
+  // Wie de ouderomgeving verlaat, bijvoorbeeld om de speler te openen of naar het kindportaal
   // te gaan, moet de volgende keer opnieuw de pincode invullen. Zo komt een kind met 'terug'
   // niet in de ouderomgeving.
   const inParentArea = first !== undefined && PARENT_AREA.includes(first);

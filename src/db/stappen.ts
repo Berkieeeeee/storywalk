@@ -1,8 +1,6 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 
-// De stapjes per kind per dag, in de database op de telefoon (zie migratie 3 in migrations.ts).
-// De stappenteller schrijft hierin; src/state/sync.ts zet de dagtotalen mee in de DTO die via de
-// NestJS API naar de backend gaat, en slaat daar opgehaalde stapjes hier weer lokaal op.
+// Step totals per child/day. The future full-audiobook walk gate can use the same local queue and sync.
 //
 // `aantal` is wat deze telefoon weet, `verstuurd` wat er in Supabase staat. Verschillen ze, dan moet
 // die dag nog verstuurd worden.
@@ -13,6 +11,17 @@ export type StapRij = { kind_id: string; datum: string; aantal: number };
 export type Dagen = Record<string, number>;
 
 const vraagtekens = (n: number) => Array.from({ length: n }, () => '?').join(', ');
+
+/** Telt nieuwe stapjes op bij die van een dag. */
+export async function telStappen(db: SQLiteDatabase, kindId: string, datum: string, aantal: number) {
+  await db.runAsync(
+    `INSERT INTO stappen (kind_id, datum, aantal) VALUES (?, ?, ?)
+     ON CONFLICT (kind_id, datum) DO UPDATE SET aantal = aantal + excluded.aantal`,
+    kindId,
+    datum,
+    aantal,
+  );
+}
 
 /** Generates a UUID-shaped local identifier without requiring a network request. */
 export async function nieuwLokaalId(db: SQLiteDatabase): Promise<string> {
@@ -25,17 +34,6 @@ export async function nieuwLokaalId(db: SQLiteDatabase): Promise<string> {
   );
   if (!row?.id) throw new Error('SQLite kon geen lokaal id genereren.');
   return row.id;
-}
-
-/** Telt nieuwe stapjes op bij die van een dag. */
-export async function telStappen(db: SQLiteDatabase, kindId: string, datum: string, aantal: number) {
-  await db.runAsync(
-    `INSERT INTO stappen (kind_id, datum, aantal) VALUES (?, ?, ?)
-     ON CONFLICT (kind_id, datum) DO UPDATE SET aantal = aantal + excluded.aantal`,
-    kindId,
-    datum,
-    aantal,
-  );
 }
 
 /** De stapjes per dag van deze kinderen. Een kind zonder stapjes krijgt een leeg object. */

@@ -22,11 +22,11 @@ The authenticated upload form sends these fields:
 | `audio` | one complete audio file | yes |
 | `cover` | one cover image | yes |
 
-Generate one UUID on the server for each upload and use that UUID as both the
-database `id` and API `code`. The frontend does not choose or submit an
-identifier. This keeps the existing `/api/audiobooks/{code}` routes intact,
-while the uploaded audiobook is identified by its UUID. Do not derive the
-identifier from the title. Do not overwrite an existing audiobook or blob.
+Generate one UUID on the server for each upload and use it as the database and
+API `id`. The frontend does not choose or submit an identifier. Use
+`/api/audiobooks/{id}` routes and do not expose a separate `code` field in the
+API DTO. Do not derive the identifier from the title. Do not overwrite an
+existing audiobook or blob.
 
 ## Authentication and CORS
 
@@ -65,21 +65,20 @@ identifier from the title. Do not overwrite an existing audiobook or blob.
 ## Supabase row and response
 
 After both blobs are successfully uploaded, insert one row into
-`public.audiobooks` using the same server-generated UUID for both `id` and
-`code`, and populate the existing columns:
+`public.audiobooks` using the server-generated UUID as `id`, and populate the
+catalog and storage columns:
 
 ```text
-id, code, title, description, cover_image_path, storage_path,
+id, title, description, cover_image_path, storage_path,
 duration_seconds, file_size_bytes
 ```
 
 Use the existing server-side Supabase service client. Return HTTP `201` with
-the same metadata shape as `GET /api/audiobooks/{code}`:
+the same metadata shape as `GET /api/audiobooks/{id}`:
 
 ```json
 {
   "id": "6cb4a7b3-72bd-4c0c-89e2-d39ce39845dd",
-  "code": "6cb4a7b3-72bd-4c0c-89e2-d39ce39845dd",
   "title": "Pip en het grote bos",
   "description": "Een avontuur in het bos.",
   "coverImagePath": "covers/grote-bos.jpg",

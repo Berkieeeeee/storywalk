@@ -18,16 +18,19 @@ file. Do not create chapter audio requests, chapter-numbered blob paths, or
 per-chapter downloads. For each audiobook:
 
 1. Load title, description, cover metadata, duration, and file size from
-   `GET /api/audiobooks` or `GET /api/audiobooks/{code}`.
-2. Ask `POST /api/audiobooks/{code}/download-url` for a fresh temporary URL.
+   `GET /api/audiobooks` or `GET /api/audiobooks/{id}`. Use the UUID `id` for
+   API, SQLite cache, and account-state references. The frontend has no
+   bundled audiobook catalog or title-based content mapping.
+2. Ask `POST /api/audiobooks/{id}/download-url` for a fresh temporary URL.
 3. Use the returned URL to stream the complete file online or download the
    complete file from Azure for offline playback.
 4. Save the downloaded file in device file storage; keep its local URI and
    download status in SQLite. Never save the SAS URL.
 
-The database may have story progression fields named `chapter` for the
-children's interactive story. That is not audio segmentation and should remain
-separate from the single-file audiobook player.
+Older snapshots may contain step, chapter, unlock, and sticker gameplay fields.
+The current frontend ignores those fields and does not send new gameplay
+progress; keep any backend compatibility handling separate from audiobook
+playback positions.
 
 ## Account and playback sync
 
@@ -37,8 +40,10 @@ separate from the single-file audiobook player.
   changes, syncing whole-audiobook playback positions, and account deletion.
 - Keep using SQLite while offline. Do not discard queued changes until the API
   returns a successful sync response.
-- A playback position is `childId`, `bookCode`, `positionSeconds`, and
-  `updatedAt`; it has no audio chapter index.
+- A playback position is `childId`, `audiobookId` (UUID), `positionSeconds`,
+  and `updatedAt`; it has no audio chapter index.
+- Playback position state always uses audiobook UUIDs. Legacy progress-map keys
+  and `seenUnlocks` are no longer used by the frontend.
 - On a new device or after reinstall, fetch remote account state after
   authentication. On logout, clear the local account cache and downloaded
   account-specific content as the product flow requires.
@@ -50,11 +55,9 @@ paths such as `grote-bos/`. Update them to the complete blob name, such as
 `grote-bos.mp3`, before requesting SAS URLs. Never store an Azure key or a
 time-limited SAS URL in Supabase.
 
-The legacy Supabase playback table/function contains a chapter-index column.
-The current NestJS API writes zero to that compatibility column and omits it
-from the frontend response. A later SQL migration may remove it once all
-clients are migrated. Do not remove the story-progress `chapter` field, which
-is unrelated to audio file downloads.
+The legacy Supabase playback table/function may retain chapter-index and story
+progress columns for compatibility. They are not used to segment audio; a
+playback position is always relative to the complete file.
 
 The NestJS backend requires server-side Supabase and Azure environment
 variables. Keep service-role and Azure credentials out of Expo environment

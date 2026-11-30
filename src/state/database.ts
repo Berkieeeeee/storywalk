@@ -1,5 +1,8 @@
 import type { AvatarKey } from '@/data/images';
+import type { SQLiteDatabase } from 'expo-sqlite';
+import { getAudiobookIdMap, type LocalPlaybackPosition } from '@/db/audiobookStore';
 import type {
+  AppStateDTO,
   AudiobookCatalogDTO,
   AudiobookDownloadUrlDTO,
   PlaybackPositionDTO,
@@ -21,12 +24,40 @@ async function requestApi<T>(path: string, init?: RequestInit): Promise<T> {
 
 const isAvatarKey = (avatar: string): avatar is AvatarKey => avatar === 'pip' || avatar === 'konijn';
 
-function stateFromApi(state: NonNullable<SyncResponseDTO['state']>): State {
+const isUuid = (value: string) =>
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
+
+async function audiobookIds(db: SQLiteDatabase) {
+  return getAudiobookIdMap(db);
+}
+
+function stateToApi(state: State, audiobookIds: Map<string, string>): AppStateDTO {
+  return {
+    ...state,
+    children: state.children.map((child) => ({
+      ...child,
+      activeStoryId: child.activeStoryId ? audiobookIds.get(child.activeStoryId) ?? null : null,
+      seenUnlocks: [],
+      stickers: [],
+      progress: {},
+    })),
+  };
+}
+
+function stateFromApi(state: NonNullable<SyncResponseDTO['state']>, audiobookCodes: Map<string, string>): State {
+  const fromId = (id: string) => audiobookCodes.get(id) ?? id;
   const children = state.children.map((child) => {
     if (!isAvatarKey(child.avatar)) {
       throw new AccountError(`De server gaf een onbekend figuurtje terug voor ${child.name}.`);
     }
-    return { ...child, avatar: child.avatar };
+    return {
+      ...child,
+      avatar: child.avatar,
+      activeStoryId: child.activeStoryId ? fromId(child.activeStoryId) : '',
+      seenUnlocks: [],
+      stickers: [],
+      progress: {},
+    };
   });
   return { parentName: state.parentName, children };
 }
@@ -48,25 +79,43 @@ export async function checkBackendOnline(): Promise<boolean> {
 }
 
 /** Loads the latest complete state from the backend using the signed-in Supabase session. */
-export async function loadRemote(): Promise<State> {
+export async function loadRemote(db: SQLiteDatabase): Promise<State> {
+  const ids = await audiobookIds(db);
   const response = await requestSync({ action: 'load' });
   if (!response.state || !Array.isArray(response.state.children)) {
     throw new AccountError('De server gaf ongeldige accountgegevens terug.');
   }
-  return stateFromApi(response.state);
+  return stateFromApi(response.state, ids.byId);
 }
 
 /** Sends the complete local state to the authenticated backend for an atomic per-parent update. */
-export async function pushChanges(prev: State, next: State): Promise<State> {
-  const response = await requestSync({ action: 'sync', base: prev, state: next });
+export async function pushChanges(db: SQLiteDatabase, prev: State, next: State): Promise<State> {
+  const ids = await audiobookIds(db);
+  const response = await requestSync({
+    action: 'sync',
+    base: stateToApi(prev, ids.byCode),
+    state: stateToApi(next, ids.byCode),
+  });
   if (!response.state || !Array.isArray(response.state.children)) {
     throw new AccountError('De server gaf geen geldige accountgegevens terug na synchronisatie.');
   }
-  return stateFromApi(response.state);
+  return stateFromApi(response.state, ids.byId);
 }
 
-export async function syncPlayback(childIds: string[], positions: PlaybackPositionDTO[]): Promise<PlaybackPositionDTO[]> {
-  const response = await requestSync({ action: 'sync-playback', childIds, positions });
+export async function syncPlayback(
+  db: SQLiteDatabase,
+  childIds: string[],
+  positions: LocalPlaybackPosition[],
+): Promise<LocalPlaybackPosition[]> {
+  const ids = await audiobookIds(db);
+  const apiPositions: PlaybackPositionDTO[] = positions.flatMap((position) => {
+    const audiobookId = ids.byCode.get(position.bookCode) ?? (isUuid(position.bookCode) ? position.bookCode : null);
+    return audiobookId
+      ? [{ childId: position.childId, audiobookId, positionSeconds: position.positionSeconds, updatedAt: position.updatedAt }]
+      : [];
+  });
+  if (apiPositions.length === 0) return [];
+  const response = await requestSync({ action: 'sync-playback', childIds, positions: apiPositions });
   if (response.positions !== undefined && !Array.isArray(response.positions)) {
     throw new AccountError('De server gaf ongeldige luisterposities terug.');
   }
@@ -77,7 +126,9 @@ export async function syncPlayback(childIds: string[], positions: PlaybackPositi
       position === null ||
       typeof position.childId !== 'string' ||
       !allowedChildIds.has(position.childId) ||
-      typeof position.bookCode !== 'string' ||
+      typeof position.audiobookId !== 'string' ||
+      !isUuid(position.audiobookId) ||
+      typeof position.updatedAt !== 'string' ||
       !Number.isFinite(position.positionSeconds) ||
       position.positionSeconds < 0 ||
       !Number.isFinite(Date.parse(position.updatedAt))
@@ -85,7 +136,12 @@ export async function syncPlayback(childIds: string[], positions: PlaybackPositi
       throw new AccountError('De server gaf een ongeldige luisterpositie terug.');
     }
   }
-  return response.positions ?? [];
+  return (response.positions ?? []).map((position) => ({
+    childId: position.childId,
+    bookCode: ids.byId.get(position.audiobookId) ?? position.audiobookId,
+    positionSeconds: position.positionSeconds,
+    updatedAt: position.updatedAt,
+  }));
 }
 
 function validAudiobook(value: unknown): value is AudiobookCatalogDTO {
@@ -93,7 +149,7 @@ function validAudiobook(value: unknown): value is AudiobookCatalogDTO {
   const book = value as Record<string, unknown>;
   return (
     typeof book.id === 'string' &&
-    typeof book.code === 'string' &&
+    isUuid(book.id) &&
     typeof book.title === 'string' &&
     (book.description === null || typeof book.description === 'string') &&
     (book.coverImagePath === null || typeof book.coverImagePath === 'string') &&
@@ -114,9 +170,9 @@ export async function getAudiobookCatalog(): Promise<AudiobookCatalogDTO[]> {
   return books;
 }
 
-export async function getAudiobook(code: string): Promise<AudiobookCatalogDTO> {
-  const book = await requestApi<AudiobookCatalogDTO>(`/audiobooks/${encodeURIComponent(code)}`);
-  if (!validAudiobook(book)) throw new AccountError('De backend gaf ongeldige metadata voor dit audioboek terug.');
+export async function getAudiobook(id: string): Promise<AudiobookCatalogDTO> {
+  const book = await requestApi<AudiobookCatalogDTO>(`/audiobooks/${encodeURIComponent(id)}`);
+  if (!validAudiobook(book) || book.id !== id) throw new AccountError('De backend gaf ongeldige metadata voor dit audioboek terug.');
   return book;
 }
 
@@ -126,8 +182,8 @@ export async function uploadAudiobook(form: FormData): Promise<AudiobookCatalogD
   return book;
 }
 
-export async function getAudiobookDownloadUrl(code: string): Promise<AudiobookDownloadUrlDTO> {
-  const signed = await requestApi<AudiobookDownloadUrlDTO>(`/audiobooks/${encodeURIComponent(code)}/download-url`, { method: 'POST' });
+export async function getAudiobookDownloadUrl(id: string): Promise<AudiobookDownloadUrlDTO> {
+  const signed = await requestApi<AudiobookDownloadUrlDTO>(`/audiobooks/${encodeURIComponent(id)}/download-url`, { method: 'POST' });
   if (
     typeof signed !== 'object' ||
     signed === null ||

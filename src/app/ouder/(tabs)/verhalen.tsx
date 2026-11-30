@@ -6,9 +6,9 @@ import { Glyph } from '@/components/Glyph';
 import { Image } from '@/components/NativeWindImage';
 import { ChildHeader, NoChild } from '@/components/ouder';
 import { PillButton, T } from '@/components/plank';
-import { images } from '@/data/images';
-import { chapterStart, clock, minutes, stories, Story, storySeconds } from '@/data/stories';
-import { Child, isUnlocked, progressFor, useApp } from '@/state/AppState';
+import type { AudiobookCatalogDTO } from '@/state/dto';
+import { useApp } from '@/state/AppState';
+import type { Child } from '@/state/AppState';
 import { useParentChild } from '@/state/ChildId';
 import { plank } from '@/theme';
 
@@ -16,21 +16,10 @@ type Filter = 'alle' | 'open';
 
 export default function Verhalenplank() {
   const { child } = useParentChild();
+  const { audiobooks, audiobooksError, audiobooksLoading, refreshAudiobooks } = useApp();
   const [filter, setFilter] = useState<Filter>('alle');
-
-  if (!child) {
-    return (
-      <SafeAreaView edges={['top']} className="flex-1 bg-plank-paper">
-        <ScrollView contentContainerClassName="gap-[13px] px-6 pt-3.5">
-          <ChildHeader title="Verhalenplank" subtitle="Een wereld om naar te luisteren" size={28} />
-          <NoChild />
-        </ScrollView>
-      </SafeAreaView>
-    );
-  }
-
-  const open = stories.filter((s) => isUnlocked(child, s));
-  const locked = stories.filter((s) => !isUnlocked(child, s)).sort((a, b) => a.unlockAt - b.unlockAt);
+  const activeBook = audiobooks.find((book) => book.id === child?.activeStoryId);
+  const visibleBooks = filter === 'open' ? (activeBook ? [activeBook] : []) : audiobooks;
 
   return (
     <SafeAreaView edges={['top']} className="flex-1 bg-plank-paper">
@@ -47,24 +36,39 @@ export default function Verhalenplank() {
           onPress={() => router.push('../upload')}
         />
 
-        <View role="tablist" className="flex-row gap-1 rounded-full bg-plank-card p-[5px]">
-          <FilterButton label="Alle verhalen" selected={filter === 'alle'} onPress={() => setFilter('alle')} />
-          <FilterButton label={`Van ${child.name} · ${open.length}`} selected={filter === 'open'} onPress={() => setFilter('open')} />
-        </View>
+        {!child && <NoChild />}
+        {audiobooksLoading && audiobooks.length === 0 && <T size={15}>De catalogus wordt geladen…</T>}
+        {audiobooksError && (
+          <T size={13} color="#B3261E" accessibilityRole="alert">
+            {audiobooksError}
+          </T>
+        )}
 
-        {open.map((story) => (
-          <OpenStory key={story.id} child={child} story={story} />
-        ))}
-
-        {filter === 'alle' && locked.length > 0 && (
+        {child && audiobooks.length > 0 && (
           <>
-            <T size={20} weight="extra" color={plank.title}>
-              Om te ontdekken
-            </T>
-            {locked.map((story) => (
-              <LockedStory key={story.id} child={child} story={story} />
+            <View role="tablist" className="flex-row gap-1 rounded-full bg-plank-card p-[5px]">
+              <FilterButton label="Alle luisterboeken" selected={filter === 'alle'} onPress={() => setFilter('alle')} />
+              <FilterButton
+                label={`Voor ${child.name} · ${activeBook ? 1 : 0}`}
+                selected={filter === 'open'}
+                onPress={() => setFilter('open')}
+              />
+            </View>
+            {visibleBooks.map((book) => (
+              <OpenAudiobook key={book.id} child={child} book={book} active={book.id === child.activeStoryId} />
             ))}
+            {filter === 'open' && !activeBook && <T size={14}>Er is nog geen luisterboek geselecteerd voor {child.name}.</T>}
           </>
+        )}
+
+        {!audiobooksLoading && audiobooks.length === 0 && (
+          <View className="items-center gap-3 rounded-3xl bg-plank-card p-5">
+            <Glyph name="book-open-22" size={40} />
+            <T size={16} weight="extra" color={plank.title} center>
+              Er zijn nog geen luisterboeken in de catalogus
+            </T>
+            <PillButton label="Opnieuw proberen" variant="secondary" height={44} size={15} onPress={() => void refreshAudiobooks()} />
+          </View>
         )}
       </ScrollView>
     </SafeAreaView>
@@ -87,65 +91,38 @@ function FilterButton({ label, selected, onPress }: { label: string; selected: b
   );
 }
 
-function OpenStory({ child, story }: { child: Child; story: Story }) {
-  const { setActiveStory, restartStory } = useApp();
-  const p = progressFor(child, story.id);
-  const total = storySeconds(story);
-  const position = p.done ? total : chapterStart(story, p.chapter);
-  const started = position > 0;
-
+function OpenAudiobook({ child, book, active }: { child: Child; book: AudiobookCatalogDTO; active: boolean }) {
+  const { setActiveAudiobook } = useApp();
+  const durationMinutes = Math.floor(book.durationSeconds / 60);
   const listen = () => {
-    if (p.done) restartStory(child.id, story.id);
-    else setActiveStory(child.id, story.id);
-    router.push({ pathname: '/kind/[id]/luisteren', params: { id: child.id } });
+    setActiveAudiobook(child.id, book.id);
+    router.push({ pathname: '/kind/[id]/luisteren', params: { id: child.id, bookId: book.id } });
   };
 
   return (
     <View className="gap-3 rounded-3xl bg-plank-card p-3.5">
       <View className="flex-row items-center gap-4">
-        <Image source={images[story.cover]} className="h-[124px] w-[100px] rounded-[14px]" contentFit="cover" />
+        {book.coverImagePath?.startsWith('http') ? (
+          <Image source={{ uri: book.coverImagePath }} className="h-[124px] w-[100px] rounded-[14px]" contentFit="cover" />
+        ) : (
+          <View className="h-[124px] w-[100px] items-center justify-center rounded-[14px] bg-plank-peach">
+            <Glyph name="book-open-22" size={34} />
+          </View>
+        )}
         <View className="flex-1 items-start gap-2">
           <T size={20} weight="extra" color={plank.title}>
-            {story.title}
+            {book.title}
           </T>
           <T size={13} color={plank.accent}>
-            {minutes(total)} • van {child.name}
+            {durationMinutes} min • van {child.name}
           </T>
-          <PillButton label={p.done ? 'Opnieuw' : 'Luisteren'} icon="play-18" height={42} size={16} onPress={listen} />
+          <PillButton label={active ? 'Luister verder' : 'Luisteren'} icon="play-18" height={42} size={16} onPress={listen} />
         </View>
       </View>
       <View className="flex-row items-center gap-2">
         <Glyph name="headphones-15" />
         <T size={13} color={plank.accent} className="flex-1">
-          {p.done ? 'Uitgeluisterd, sticker verdiend' : started ? `Je bent bij ${clock(position)} van ${clock(total)}` : 'Nog niet begonnen'}
-        </T>
-      </View>
-    </View>
-  );
-}
-
-function LockedStory({ child, story }: { child: Child; story: Story }) {
-  const toGo = story.unlockAt - child.totalSteps;
-  return (
-    <View
-      accessible
-      accessibilityLabel={`${story.title}, op slot. Gaat open bij ${story.unlockAt} stappen, nog ${toGo} stapjes.`}
-      className="flex-row items-center gap-4 rounded-3xl border border-plank-line bg-plank-cardSoft p-3.5"
-    >
-      <Image source={images[story.cover]} className="h-[124px] w-[100px] rounded-[14px]" contentFit="cover" />
-      <View className="flex-1 gap-[7px]">
-        <T size={20} weight="extra" color={plank.title}>
-          {story.title}
-        </T>
-        <T size={13}>{minutes(storySeconds(story))} • luisterverhaal</T>
-        <View className="flex-row items-center gap-[5px]">
-          <Glyph name="lock-15" />
-          <T size={14} weight="extra" color={plank.accent}>
-            {story.unlockAt} stappen
-          </T>
-        </View>
-        <T size={14} color={plank.textSoft}>
-          {toGo} stapjes te gaan
+          {active ? 'Geselecteerd luisterboek' : `Compleet luisterboek · ${durationMinutes} min`}
         </T>
       </View>
     </View>

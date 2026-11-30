@@ -32,8 +32,8 @@ import {
   markPlaybackPositionsSynced,
   mergePlaybackPositions,
   savePlaybackPosition as saveLocalPlaybackPosition,
+  type LocalPlaybackPosition,
 } from '@/db/audiobookStore';
-import type { PlaybackPositionDTO } from './dto';
 import type { State } from './AppState';
 import { checkBackendOnline, loadRemote, pushChanges, syncPlayback as syncRemotePlayback } from './database';
 import { Cache, saveCache } from './storage';
@@ -58,8 +58,7 @@ type PendingSnapshot = {
  * `remote` wat de database al heeft. Beide worden ook op het toestel bewaard (zie storage.ts),
  * zodat wijzigingen zonder internet niet verloren gaan.
  *
- * De stapjes staan ook apart in SQLite (src/db/stappen.ts), waar de stappenteller ze bijwerkt.
- * De complete state-DTO, inclusief die dagtotalen, gaat via de NestJS API naar de backend.
+ * Legacy step totals are retained in SQLite and the state DTO for account compatibility.
  * De SQLite-cache bewaart de overige state en de laatste bekende remote snapshot.
  */
 export class Sync {
@@ -72,7 +71,7 @@ export class Sync {
   private writes: Promise<void> = Promise.resolve();
   private stopped = false;
   private pendingSnapshot: PendingSnapshot | null = null;
-  private pendingPlayback: PlaybackPositionDTO[] | null = null;
+  private pendingPlayback: LocalPlaybackPosition[] | null = null;
 
   constructor(
     readonly accountId: string,
@@ -105,7 +104,7 @@ export class Sync {
     this.state = await this.withLocal(this.state);
   }
 
-  /** De app heeft nieuwe gegevens. Veranderde voortgang en nieuwe stickers gaan naar de database op de telefoon. */
+  /** The app state changed; persist the snapshot and schedule remote synchronization. */
   update(state: State) {
     if (this.stopped) return;
     const before = this.state;
@@ -115,16 +114,15 @@ export class Sync {
     if (state !== this.remote) this.schedule(DELAY);
   }
 
-  /** Nieuwe stapjes van de stappenteller. De app zet ze zelf ook in `state` (zie addSteps in AppState). */
-  addSteps(kindId: string, datum: string, aantal: number) {
-    if (this.stopped) return;
-    this.write(() => telStappen(this.db, kindId, datum, aantal));
-  }
-
   /** Nieuwe luistertijd. De app zet die zelf ook in `state` (zie addListened in AppState). */
   addListened(kindId: string, datum: string, seconden: number) {
     if (this.stopped) return;
     this.write(() => telLuistertijd(this.db, kindId, datum, seconden));
+  }
+
+  addSteps(kindId: string, datum: string, aantal: number) {
+    if (this.stopped || aantal <= 0) return;
+    this.write(() => telStappen(this.db, kindId, datum, aantal));
   }
 
   /** Een kind dat net uit de database is verwijderd. */
@@ -175,7 +173,7 @@ export class Sync {
     if (!(await checkBackendOnline())) return null;
     if (!(await this.flush())) return null;
     const before = this.state;
-    const server = await loadRemote();
+    const server = await loadRemote(this.db);
     if (this.stopped || this.state !== before) return null;
     // De gegevens van de server in de database op de telefoon zetten, en de schermen die laten zien.
     await this.writes;
@@ -240,7 +238,7 @@ export class Sync {
 
       const snapshot = this.pendingSnapshot;
       if (snapshot) {
-        const merged = await pushChanges(snapshot.base, snapshot.state);
+        const merged = await pushChanges(this.db, snapshot.base, snapshot.state);
         await markeerVerstuurd(this.db, snapshot.steps);
         await markeerLuistertijdVerstuurd(this.db, snapshot.listening);
         await markeerVoortgangVerstuurd(this.db, snapshot.progress);
@@ -254,19 +252,17 @@ export class Sync {
       }
 
       const childIds = this.state.children.map((child) => child.id);
-      if (!this.pendingPlayback) {
-        const rows = await getPlaybackPositions(this.db, childIds, true);
-        this.pendingPlayback = rows.map((row) => ({
-          childId: row.child_id,
-          bookCode: row.book_code,
-          positionSeconds: row.position_seconds,
-          updatedAt: row.updated_at,
-        }));
-      }
+      const rows = await getPlaybackPositions(this.db, childIds, true);
+      this.pendingPlayback = rows.map((row) => ({
+        childId: row.child_id,
+        bookCode: row.book_code,
+        positionSeconds: row.position_seconds,
+        updatedAt: row.updated_at,
+      }));
       const pendingPlayback = this.pendingPlayback;
       if (pendingPlayback?.length && childIds.length > 0) {
         const sent = pendingPlayback;
-        const positions = await syncRemotePlayback(childIds, sent);
+        const positions = await syncRemotePlayback(this.db, childIds, sent);
         await markPlaybackPositionsSynced(this.db, sent);
         await mergePlaybackPositions(this.db, positions);
         this.pendingPlayback = null;
@@ -288,13 +284,13 @@ export class Sync {
   private async syncPlaybackPositions(childIds: string[]) {
     if (childIds.length === 0) return;
     const rows = await getPlaybackPositions(this.db, childIds);
-    const sent = rows.map((row) => ({
+    const sent: LocalPlaybackPosition[] = rows.map((row) => ({
       childId: row.child_id,
       bookCode: row.book_code,
       positionSeconds: row.position_seconds,
       updatedAt: row.updated_at,
     }));
-    const remote = await syncRemotePlayback(childIds, sent);
+    const remote = await syncRemotePlayback(this.db, childIds, sent);
     await markPlaybackPositionsSynced(this.db, sent);
     await mergePlaybackPositions(this.db, remote);
   }

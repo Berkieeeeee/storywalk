@@ -10,6 +10,7 @@ import type { AudiobookCatalogDTO } from '@/state/dto';
 import { cacheAudiobook } from '@/db/audiobookStore';
 import { uploadAudiobook } from '@/state/database';
 import { useSQLiteContext } from 'expo-sqlite';
+import { useApp } from '@/state/AppState';
 import { plank } from '@/theme';
 
 type PickedFile = DocumentPicker.DocumentPickerAsset;
@@ -64,6 +65,7 @@ function formatDuration(seconds: number) {
 
 export default function UploadAudiobook() {
   const db = useSQLiteContext();
+  const { refreshAudiobooks } = useApp();
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [audio, setAudio] = useState<PickedFile | null>(null);
@@ -112,6 +114,7 @@ export default function UploadAudiobook() {
       appendFile(form, 'cover', cover);
       const book = await uploadAudiobook(form);
       await cacheAudiobook(db, book);
+      await refreshAudiobooks();
       setUploaded(book);
     } catch (e) {
       console.warn('Audioboek uploaden mislukt:', e);

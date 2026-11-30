@@ -3,6 +3,7 @@ import * as SecureStore from 'expo-secure-store';
 import type { SQLiteDatabase } from 'expo-sqlite';
 import { Platform } from 'react-native';
 import { persistOfflineState } from '@/db/offline';
+import { withSerializedTransaction } from '@/db/transactions';
 import type { State } from './AppState';
 
 const pinKey = (accountId: string) => `storywalk.pin.${accountId}`;
@@ -34,18 +35,20 @@ export async function loadCache(db: SQLiteDatabase, accountId: string): Promise<
 }
 
 export async function saveCache(db: SQLiteDatabase, accountId: string, cache: Cache, offlineState: State = cache.state) {
-  await db.runAsync(
-    `INSERT INTO sync_cache (parent_id, state_json, remote_json, updated_at)
-     VALUES (?, ?, ?, datetime('now'))
-     ON CONFLICT(parent_id) DO UPDATE SET
-       state_json = excluded.state_json,
-       remote_json = excluded.remote_json,
-       updated_at = excluded.updated_at`,
-    accountId,
-    JSON.stringify(cache.state),
-    JSON.stringify(cache.remote),
-  );
-  await persistOfflineState(db, accountId, offlineState);
+  await withSerializedTransaction(db, async () => {
+    await db.runAsync(
+      `INSERT INTO sync_cache (parent_id, state_json, remote_json, updated_at)
+       VALUES (?, ?, ?, datetime('now'))
+       ON CONFLICT(parent_id) DO UPDATE SET
+         state_json = excluded.state_json,
+         remote_json = excluded.remote_json,
+         updated_at = excluded.updated_at`,
+      accountId,
+      JSON.stringify(cache.state),
+      JSON.stringify(cache.remote),
+    );
+    await persistOfflineState(db, accountId, offlineState);
+  });
 }
 
 export async function clearCache(db: SQLiteDatabase, accountId: string) {
@@ -120,6 +123,16 @@ async function clearChunks(key: string) {
   await SecureStore.deleteItemAsync(`${key}.n`);
 }
 
+async function reportAuthStorageFailure<T>(operation: string, task: () => Promise<T>): Promise<T> {
+  try {
+    return await task();
+  } catch (error) {
+    const detail = error instanceof Error ? `${error.name}: ${error.message}` : 'Unknown storage error';
+    console.error(`[auth storage] Could not ${operation}: ${detail}`);
+    throw error;
+  }
+}
+
 // iOS bewaart de beveiligde opslag (de Keychain) ook als de app wordt verwijderd. Zonder deze
 // controle ben je na opnieuw installeren nog ingelogd, en begint de wachttijd na foute pincodes
 // opnieuw bij nul. Bij de eerste start van een installatie wordt een achtergebleven login daarom
@@ -156,23 +169,29 @@ export const authStorage =
     ? AsyncStorage
     : {
         async getItem(key: string) {
-          await forgetPreviousInstall(key);
-          const value = await readChunks(key);
-          if (value !== null) return value;
-          // Wie al was ingelogd voordat de login in de beveiligde opslag kwam, blijft ingelogd.
-          const old = await AsyncStorage.getItem(key);
-          if (old !== null) {
-            await writeChunks(key, old);
-            await AsyncStorage.removeItem(key);
-          }
-          return old;
+          return reportAuthStorageFailure('load the saved session', async () => {
+            await forgetPreviousInstall(key);
+            const value = await readChunks(key);
+            if (value !== null) return value;
+            // Wie al was ingelogd voordat de login in de beveiligde opslag kwam, blijft ingelogd.
+            const old = await AsyncStorage.getItem(key);
+            if (old !== null) {
+              await writeChunks(key, old);
+              await AsyncStorage.removeItem(key);
+            }
+            return old;
+          });
         },
         async setItem(key: string, value: string) {
-          await forgetPreviousInstall(key);
-          await writeChunks(key, value);
+          await reportAuthStorageFailure('save the session securely', async () => {
+            await forgetPreviousInstall(key);
+            await writeChunks(key, value);
+          });
         },
         async removeItem(key: string) {
-          await clearChunks(key);
-          await AsyncStorage.removeItem(key);
+          await reportAuthStorageFailure('remove the saved session', async () => {
+            await clearChunks(key);
+            await AsyncStorage.removeItem(key);
+          });
         },
       };

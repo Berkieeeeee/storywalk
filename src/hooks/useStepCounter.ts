@@ -4,15 +4,10 @@ import { Platform } from 'react-native';
 
 export type StepStatus = 'checking' | 'active' | 'unavailable' | 'denied';
 
-/**
- * Telt stapjes zolang `enabled` waar is en geeft telkens het aantal nieuwe stapjes door.
- * Let op: de stappenteller werkt alleen terwijl de app open is (niet op de achtergrond),
- * en op Android niet in Expo Go: gebruik daar een development build.
- */
 export function useStepCounter(enabled: boolean, onSteps: (delta: number) => void) {
   const [status, setStatus] = useState<StepStatus>('checking');
-  const cb = useRef(onSteps);
-  cb.current = onSteps;
+  const callback = useRef(onSteps);
+  callback.current = onSteps;
 
   useEffect(() => {
     if (!enabled) return;
@@ -20,7 +15,8 @@ export function useStepCounter(enabled: boolean, onSteps: (delta: number) => voi
       setStatus('unavailable');
       return;
     }
-    let sub: { remove: () => void } | null = null;
+
+    let subscription: { remove: () => void } | null = null;
     let cancelled = false;
     let last = 0;
 
@@ -30,23 +26,23 @@ export function useStepCounter(enabled: boolean, onSteps: (delta: number) => voi
         if (!cancelled) setStatus('unavailable');
         return;
       }
-      const perm = await Pedometer.requestPermissionsAsync().catch(() => null);
-      if (!perm?.granted) {
+      const permission = await Pedometer.requestPermissionsAsync().catch(() => null);
+      if (!permission?.granted) {
         if (!cancelled) setStatus('denied');
         return;
       }
       if (cancelled) return;
       setStatus('active');
-      sub = Pedometer.watchStepCount((result) => {
+      subscription = Pedometer.watchStepCount((result) => {
         const delta = result.steps - last;
         last = result.steps;
-        if (delta > 0) cb.current(delta);
+        if (delta > 0) callback.current(delta);
       });
     })();
 
     return () => {
       cancelled = true;
-      sub?.remove();
+      subscription?.remove();
     };
   }, [enabled]);
 

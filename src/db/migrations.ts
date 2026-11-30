@@ -5,9 +5,9 @@
 // al in git staat niet meer aan en verwijder er geen: een telefoon die hem al heeft uitgevoerd, doet
 // dat niet opnieuw en zou de wijziging missen.
 //
-// De audioboeken zelf staan niet hier, maar in audioboeken.ts.
+// Catalogusdata komt van de backend; de oudere storytabellen blijven alleen voor migratiecompatibiliteit bestaan.
 export const MIGRATIONS: string[] = [
-  // 1. Audioboeken met hun hoofdstukken.
+  // 1. Legacy story catalog schema; retained because existing local databases already ran it.
   `
   CREATE TABLE audioboek (
     code TEXT PRIMARY KEY NOT NULL,                -- dezelfde code als in de tabel audioboek in Supabase
@@ -32,7 +32,7 @@ export const MIGRATIONS: string[] = [
     CHECK ((opdracht IS NULL) = (opdracht_titel IS NULL) AND (opdracht IS NULL) = (opdracht_uitleg IS NULL))
   );
 
-  -- Wat de app over deze database onthoudt, zoals welke versie van audioboeken.ts erin staat.
+  -- Legacy metadata table retained for compatibility with earlier app versions.
   CREATE TABLE meta (
     sleutel TEXT PRIMARY KEY NOT NULL,
     waarde TEXT NOT NULL
@@ -66,8 +66,7 @@ export const MIGRATIONS: string[] = [
   );
   `,
 
-  // 3. Stapjes per kind per dag, zoals de stappenteller ze telt. Van hieruit gaan ze naar de tabel
-  // stappen in Supabase (zie stappen.ts en src/state/sync.ts).
+  // 3. Legacy step totals retained for existing account snapshots and database compatibility.
   `
   CREATE TABLE stappen (
     kind_id TEXT NOT NULL,                         -- id van het kind: nieuwe UUID of oud account_id als tekst
@@ -78,9 +77,7 @@ export const MIGRATIONS: string[] = [
   );
   `,
 
-  // 4. Luistertijd en voortgang, op dezelfde manier als de stapjes: de app schrijft hierin en van
-  // hieruit gaan ze naar de tabellen luistertijd en voortgang in Supabase (zie luistertijd.ts,
-  // voortgang.ts en src/state/sync.ts).
+  // 4. Listening totals and legacy story progress kept for backward compatibility.
   `
   -- Seconden voorgelezen per kind per dag.
   CREATE TABLE luistertijd (
@@ -94,7 +91,7 @@ export const MIGRATIONS: string[] = [
   -- Per kind en verhaal: waar het kind is, zoals de tabel voortgang in Supabase (één rij per verhaal).
   CREATE TABLE voortgang (
     kind_id TEXT NOT NULL,
-    boek TEXT NOT NULL,                            -- code van het audioboek, zoals in audioboeken.ts
+    boek TEXT NOT NULL,                            -- legacy audiobook code
     hoofdstuk INTEGER NOT NULL DEFAULT 0 CHECK (hoofdstuk >= 0), -- het hoofdstuk dat als volgende wordt voorgelezen
     gespaarde_stappen INTEGER NOT NULL DEFAULT 0 CHECK (gespaarde_stappen >= 0),
     uitgeluisterd INTEGER NOT NULL DEFAULT 0 CHECK (uitgeluisterd IN (0, 1)),
@@ -265,4 +262,5 @@ export const MIGRATIONS: string[] = [
   DROP TABLE IF EXISTS luisterpositie;
   DROP TABLE IF EXISTS audiobestand;
   `,
+
 ];

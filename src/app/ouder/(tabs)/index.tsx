@@ -1,54 +1,67 @@
 import { router } from 'expo-router';
-import React from 'react';
-import { Pressable, ScrollView, View } from 'react-native';
+import { useSQLiteContext } from 'expo-sqlite';
+import React, { useEffect, useState } from 'react';
+import { ScrollView, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Glyph } from '@/components/Glyph';
 import { Image } from '@/components/NativeWindImage';
 import { ChildHeader, NoChild } from '@/components/ouder';
 import { PillButton, ProgressBar, T } from '@/components/plank';
 import { longDate } from '@/data/datum';
-import { images } from '@/data/images';
-import { chapterStart, clock, stories, storySeconds } from '@/data/stories';
-import { nextLocked, progressFor, todayKey, useApp } from '@/state/AppState';
+import { clock } from '@/data/tijd';
+import { getPlaybackPosition } from '@/db/audiobookStore';
+import { todayKey, useApp } from '@/state/AppState';
 import { useParentChild } from '@/state/ChildId';
 import { plank } from '@/theme';
 
 export default function Vandaag() {
-  const { state, restartStory } = useApp();
   const { child } = useParentChild();
+  const { state, setActiveAudiobook } = useApp();
 
   return (
     <SafeAreaView edges={['top']} className="flex-1 bg-plank-paper">
       <ScrollView contentContainerClassName="gap-[22px] px-6 pt-3.5 pb-[22px]">
         <ChildHeader overline={longDate().toUpperCase()} title={`Hoi, ${state.parentName ?? 'ouder'}!`} />
-        {child ? <Today key={child.id} childId={child.id} onRestart={restartStory} /> : <NoChild />}
+        {child ? <Today childId={child.id} onSelectBook={setActiveAudiobook} /> : <NoChild />}
       </ScrollView>
     </SafeAreaView>
   );
 }
 
-function Today({ childId, onRestart }: { childId: string; onRestart: (id: string, storyId: string) => void }) {
-  const { getChild } = useApp();
+function Today({ childId, onSelectBook }: { childId: string; onSelectBook: (childId: string, bookId: string) => void }) {
+  const { getChild, audiobooks } = useApp();
+  const db = useSQLiteContext();
   const child = getChild(childId)!;
-
   const today = child.days[todayKey()] ?? 0;
   const goal = child.settings.dailyGoal;
-  const next = nextLocked(child);
-  const message = next
-    ? `Nog ${next.unlockAt - child.totalSteps} naar een nieuw verhaal`
-    : today >= goal
-      ? 'Dagdoel gehaald!'
-      : `Nog ${goal - today} tot het dagdoel`;
+  const book = audiobooks.find((item) => item.id === child.activeStoryId) ?? audiobooks[0];
+  const [position, setPosition] = useState(0);
 
-  const story = stories.find((s) => s.id === child.activeStoryId) ?? stories[0];
-  const p = progressFor(child, story.id);
-  const total = storySeconds(story);
-  const position = p.done ? total : chapterStart(story, p.chapter);
+  useEffect(() => {
+    let active = true;
+    setPosition(0);
+    if (!book) return;
+    getPlaybackPosition(db, child.id, book.id)
+      .then((saved) => {
+        if (active) setPosition(saved?.position_seconds ?? 0);
+      })
+      .catch((error: unknown) => console.warn('Luisterpositie ophalen mislukt:', error));
+    return () => {
+      active = false;
+    };
+  }, [book?.id, child.id, db]);
 
   const listen = () => {
-    if (p.done) onRestart(child.id, story.id);
-    router.push({ pathname: '/kind/[id]/luisteren', params: { id: child.id } });
+    if (!book) {
+      router.navigate('/ouder/verhalen');
+      return;
+    }
+    onSelectBook(child.id, book.id);
+    router.push({ pathname: '/kind/[id]/luisteren', params: { id: child.id, bookId: book.id } });
   };
+  const duration = book?.durationSeconds ?? 0;
+  const elapsed = Math.min(duration, position);
+  const progress = duration > 0 ? elapsed / duration : 0;
 
   return (
     <>
@@ -67,9 +80,9 @@ function Today({ childId, onRestart }: { childId: string; onRestart: (id: string
             / {goal} stappen
           </T>
         </View>
-        <ProgressBar value={today / goal} height={14} />
+        <ProgressBar value={goal > 0 ? today / goal : 0} height={14} />
         <T size={17} weight="extra" color={plank.title}>
-          {message}
+          {today >= goal ? 'Dagdoel gehaald!' : `Nog ${goal - today} tot het dagdoel`}
         </T>
       </View>
 
@@ -77,48 +90,43 @@ function Today({ childId, onRestart }: { childId: string; onRestart: (id: string
         <View className="flex-row items-center gap-2">
           <Glyph name="headphones-20" />
           <T size={21} weight="extra" color={plank.title}>
-            Luisterverhaal van {child.name}
+            Luisterboek van {child.name}
           </T>
         </View>
         <View className="gap-4 rounded-3xl border border-plank-line bg-plank-cardSoft p-4">
-          <View className="flex-row items-center gap-4">
-            <Image source={images[story.cover]} className="h-[126px] w-[105px] rounded-[14px]" contentFit="cover" />
-            <View className="flex-1 gap-[9px]">
-              <T size={21} weight="extra" color={plank.title}>
-                {story.title}
-              </T>
-              <T size={13}>
-                Hoofdstuk {p.done ? story.chapters.length : p.chapter + 1} van {story.chapters.length}
-              </T>
-              <ProgressBar value={position / total} height={7} />
-              <T size={13}>{p.done ? 'Uitgeluisterd' : `${clock(position)} van ${clock(total)} geluisterd`}</T>
-            </View>
-          </View>
-          <PillButton
-            label={p.done ? 'Opnieuw luisteren' : position > 0 ? 'Luister verder' : 'Begin met luisteren'}
-            icon="play-24"
-            onPress={listen}
-          />
+          {book ? (
+            <>
+              <View className="flex-row items-center gap-4">
+                {book.coverImagePath?.startsWith('http') ? (
+                  <Image source={{ uri: book.coverImagePath }} className="h-[126px] w-[105px] rounded-[14px]" contentFit="cover" />
+                ) : (
+                  <View className="h-[126px] w-[105px] items-center justify-center rounded-[14px] bg-plank-peach">
+                    <Glyph name="book-open-22" size={36} />
+                  </View>
+                )}
+                <View className="flex-1 gap-[9px]">
+                  <T size={21} weight="extra" color={plank.title}>
+                    {book.title}
+                  </T>
+                  <T size={13}>Compleet luisterboek · {Math.floor(duration / 60)} min</T>
+                  <ProgressBar value={progress} height={7} />
+                  <T size={13}>{position > 0 ? `${clock(elapsed)} van ${clock(duration)} geluisterd` : 'Nog niet begonnen'}</T>
+                </View>
+              </View>
+              <PillButton
+                label={position > 0 ? 'Luister verder' : 'Begin met luisteren'}
+                icon="play-24"
+                onPress={listen}
+              />
+            </>
+          ) : (
+            <>
+              <T size={15}>Er zijn nog geen luisterboeken in de catalogus.</T>
+              <PillButton label="Catalogus bekijken" onPress={() => router.navigate('/ouder/verhalen')} />
+            </>
+          )}
         </View>
       </View>
-
-      {next && (
-        <Pressable
-          accessibilityRole="button"
-          onPress={() => router.navigate('/ouder/verhalen')}
-          className="flex-row items-center gap-3 rounded-3xl bg-plank-peach p-4 active:opacity-[0.85]"
-        >
-          <View className="flex-1 gap-0.5">
-            <T size={16} weight="extra" color={plank.title}>
-              Straks: {next.title}
-            </T>
-            <T size={13} color={plank.textSoft}>
-              Een nieuw avontuur bij {next.unlockAt} stappen
-            </T>
-          </View>
-          <Glyph name="chevron-right-20" />
-        </Pressable>
-      )}
     </>
   );
 }

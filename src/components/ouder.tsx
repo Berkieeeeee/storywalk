@@ -2,8 +2,8 @@ import { router } from 'expo-router';
 import React, { useState } from 'react';
 import { Alert, Platform, Pressable, ScrollView, View } from 'react-native';
 import { DAYS_SHORT, longDate } from '@/data/datum';
-import { chapterStart, clock, listenTime, stories, storySeconds } from '@/data/stories';
-import { Child, progressFor, todayKey, useApp } from '@/state/AppState';
+import { clock, listenTime } from '@/data/tijd';
+import { Child, todayKey, useApp } from '@/state/AppState';
 import { useParentChild } from '@/state/ChildId';
 import { plank } from '@/theme';
 import { Glyph } from './Glyph';
@@ -283,18 +283,21 @@ export function ParentDashboard({ child, onPickChild, onLock }: { child: Child |
 }
 
 function TodayCards({ child }: { child: Child }) {
+  const { audiobooks } = useApp();
   const today = child.days[todayKey()] ?? 0;
   const goal = child.settings.dailyGoal;
   const listened = child.listened[todayKey()] ?? 0;
-  const story = stories.find((s) => s.id === child.activeStoryId) ?? stories[0];
-  const p = progressFor(child, story.id);
-  const total = storySeconds(story);
-  const position = p.done ? total : chapterStart(story, p.chapter);
+  const audiobook = audiobooks.find((book) => book.id === child.activeStoryId);
 
   return (
     <View className="flex-row gap-3">
       <Metric icon="footprints-17" label="Stappen" value={`${today} / ${goal}`} hint={today >= goal ? 'Dagdoel behaald' : `Nog ${goal - today} te gaan`} />
-      <Metric icon="headphones-17" label="Geluisterd" value={listenTime(listened)} hint={`${story.title} · ${clock(position)} van ${clock(total)}`} />
+      <Metric
+        icon="headphones-17"
+        label="Geluisterd"
+        value={listenTime(listened)}
+        hint={audiobook ? `${audiobook.title} · ${clock(audiobook.durationSeconds)}` : 'Geen luisterboek geselecteerd'}
+      />
     </View>
   );
 }
