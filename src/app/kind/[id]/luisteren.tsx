@@ -10,6 +10,7 @@ import { Image } from '@/components/NativeWindImage';
 import { PillButton, ProgressBar, RoundButton, T } from '@/components/plank';
 import { clock } from '@/data/tijd';
 import { getAudiobookDownload, getPlaybackPosition } from '@/db/audiobookStore';
+import { useStepCounter } from '@/hooks/useStepCounter';
 import { downloadAudiobook, resolveAudiobookSource } from '@/state/audiobooks';
 import { todayKey, useApp } from '@/state/AppState';
 import { plank } from '@/theme';
@@ -19,7 +20,7 @@ const SAVE_INTERVAL_SECONDS = 5;
 
 export default function Luisterboek() {
   const { id, bookId } = useLocalSearchParams<{ id: string; bookId?: string }>();
-  const { accountId, addListened, audiobooks, audiobooksLoading, getChild, setPlaybackPosition } = useApp();
+  const { accountId, addListened, addSteps, audiobooks, audiobooksLoading, getChild, setPlaybackPosition } = useApp();
   const focused = useIsFocused();
   const db = useSQLiteContext();
   const child = getChild(id);
@@ -42,6 +43,10 @@ export default function Luisterboek() {
   const listenedBuffer = useRef(0);
   const positionOverride = useRef<number | null>(null);
   const finishHandled = useRef(false);
+  const stepCounter = useStepCounter(
+    !!childId && focused && status.playing && !loading && !error,
+    (delta) => childId && addSteps(childId, delta),
+  );
 
   useEffect(() => {
     setAudioModeAsync({ playsInSilentMode: true }).catch((e: unknown) => {
@@ -367,7 +372,19 @@ export default function Luisterboek() {
               {stepsToday} stappen
             </T>
             <T size={13} color={plank.accent}>
-              Vandaag · doel {child.settings.dailyGoal}
+              {stepCounter.status === 'checking'
+                ? 'Stappenteller wordt gestart…'
+                : stepCounter.status === 'waiting'
+                  ? 'Loop met je telefoon om stapjes te tellen'
+                  : stepCounter.status === 'active'
+                    ? `Stapjes tellen tijdens luisteren · doel ${child.settings.dailyGoal}`
+                    : stepCounter.status === 'denied'
+                      ? 'Sta fysieke activiteit toe om stapjes te tellen'
+                      : stepCounter.status === 'unavailable'
+                        ? 'Stappenteller niet beschikbaar op dit toestel'
+                        : stepCounter.status === 'error'
+                          ? `Stappentellerfout: ${stepCounter.error ?? 'onbekende fout'}`
+                          : `Start het luisterboek om stapjes te tellen · doel ${child.settings.dailyGoal}`}
             </T>
           </View>
           <Glyph name="pip" size={42} />
