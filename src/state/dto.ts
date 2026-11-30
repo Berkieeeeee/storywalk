@@ -108,7 +108,8 @@ export type AppStateDTO = {
     days: Record<string, number>;
     listened: Record<string, number>;
     seenUnlocks: string[];
-    activeStoryId: string | null;
+    /** UUID van het actieve audioboek; '' als er geen is (de backend weigert null). */
+    activeStoryId: string;
     progress: Record<string, { chapter: number; bank: number; done: boolean }>;
     stickers: string[];
   }>;

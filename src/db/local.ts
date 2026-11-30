@@ -1,4 +1,5 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
+import { Platform } from 'react-native';
 import { MIGRATIONS } from './migrations';
 import { withSerializedTransaction } from './transactions';
 
@@ -7,6 +8,34 @@ import { withSerializedTransaction } from './transactions';
  * (zie src/app/_layout.tsx): migraties uitvoeren, tabellen herstellen en oude gebundelde verhaaldata opruimen.
  */
 export async function prepareLocalDatabase(db: SQLiteDatabase) {
+  // Is de database bezet ('database is locked'), probeer het dan nog een paar keer. Dat gebeurt tijdens
+  // het ontwikkelen na herladen: de verbinding van de vorige versie van de app wordt pas iets later
+  // gesloten, soms midden in het schrijven. Elke stap hieronder kan veilig opnieuw: een mislukte
+  // migratie wordt teruggedraaid, en herstellen en opruimen geven steeds hetzelfde resultaat.
+  // Opnieuw proberen moet hier gebeuren: mislukt dit, dan onthoudt SQLiteProvider die fout en
+  // probeert hij het zelf pas weer na een volledige herstart van de app.
+  for (let poging = 1; ; poging++) {
+    try {
+      return await prepare(db);
+    } catch (e) {
+      if (!isBezet(e)) throw e;
+      if (poging === POGINGEN) {
+        throw new Error('De database op de telefoon is bezet. Sluit de app helemaal af (ook uit de app-switcher) en open hem opnieuw.');
+      }
+      await new Promise((r) => setTimeout(r, 500 * poging));
+    }
+  }
+}
+
+const POGINGEN = 3;
+const isBezet = (e: unknown) => e instanceof Error && /database is locked|SQLITE_BUSY/i.test(e.message);
+
+async function prepare(db: SQLiteDatabase) {
+  // Wacht tot 2 seconden als een andere verbinding de database even vasthoudt.
+  await db.execAsync('PRAGMA busy_timeout = 2000');
+  // Met WAL zitten lezen en schrijven elkaar niet in de weg (aanbevolen door expo-sqlite). In de
+  // browser kan het niet; daar zorgt de web lock in LocalDatabase.tsx dat er maar één verbinding is.
+  if (Platform.OS !== 'web') await db.execAsync('PRAGMA journal_mode = WAL');
   await db.execAsync('PRAGMA foreign_keys = ON');
   await migrate(db);
   await repairLocalSchema(db);

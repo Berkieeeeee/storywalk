@@ -31,12 +31,21 @@ async function audiobookIds(db: SQLiteDatabase) {
   return getAudiobookIdMap(db);
 }
 
+/**
+ * Het actieve audioboek zoals de backend het wil: de UUID, of '' als er geen is. `null` keurt de
+ * backend af ('Invalid application state.'), en dan wordt er niets gesynchroniseerd.
+ */
+function activeAudiobookForApi(value: string, audiobookIds: Map<string, string>): string {
+  if (!value) return '';
+  return audiobookIds.get(value) ?? (isUuid(value) ? value : '');
+}
+
 function stateToApi(state: State, audiobookIds: Map<string, string>): AppStateDTO {
   return {
     ...state,
     children: state.children.map((child) => ({
       ...child,
-      activeStoryId: child.activeStoryId ? audiobookIds.get(child.activeStoryId) ?? null : null,
+      activeStoryId: activeAudiobookForApi(child.activeStoryId, audiobookIds),
       seenUnlocks: [],
       stickers: [],
       progress: {},
