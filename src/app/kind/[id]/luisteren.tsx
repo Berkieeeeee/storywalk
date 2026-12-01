@@ -1,9 +1,9 @@
-import { setAudioModeAsync, useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
+import { requestNotificationPermissionsAsync, setAudioModeAsync, useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
 import * as FileSystem from 'expo-file-system/legacy';
 import { Redirect, router, useIsFocused, useLocalSearchParams } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
-import React, { useEffect, useRef, useState } from 'react';
-import { Pressable, ScrollView, View } from 'react-native';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { AppState, Platform, Pressable, ScrollView, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Glyph } from '@/components/Glyph';
 import { Image } from '@/components/NativeWindImage';
@@ -11,6 +11,7 @@ import { PillButton, ProgressBar, RoundButton, T } from '@/components/plank';
 import { clock } from '@/data/tijd';
 import { getAudiobookDownload, getPlaybackPosition } from '@/db/audiobookStore';
 import { useStepCounter } from '@/hooks/useStepCounter';
+import { phaseAfterControlTap, phaseAfterSteps, shouldAutoPause, shouldEndLoopOnAppState, STEPS_TO_START, STEP_IDLE_TIMEOUT_MS, WalkPlaybackPhase } from '@/hooks/stepPlayback';
 import { downloadAudiobook, resolveAudiobookSource } from '@/state/audiobooks';
 import { todayKey, useApp } from '@/state/AppState';
 import { plank } from '@/theme';
@@ -36,24 +37,151 @@ export default function Luisterboek() {
   const [reload, setReload] = useState(0);
   const player = useAudioPlayer(source?.uri ?? null, { updateInterval: 1000 });
   const status = useAudioPlayerStatus(player);
-  const autoplay = useRef(true);
   const preparedUri = useRef<string | null>(null);
   const lastListenedSecond = useRef(0);
   const lastSavedSecond = useRef(0);
   const listenedBuffer = useRef(0);
   const positionOverride = useRef<number | null>(null);
   const finishHandled = useRef(false);
+  const [playbackPhase, setPlaybackPhaseState] = useState<WalkPlaybackPhase>('idle');
+  const playbackPhaseRef = useRef<WalkPlaybackPhase>('idle');
+  const pendingSteps = useRef(0);
+  const lastStepAt = useRef<number | null>(null);
+  const loopSessionSequence = useRef(0);
+  const [stepSessionId, setStepSessionId] = useState<string | null>(null);
+  const startPending = useRef(false);
+  const [startPermissionPending, setStartPermissionPending] = useState(false);
+  const mounted = useRef(true);
+  const lastObservedPlaying = useRef(status.playing);
+  const externalPause = useRef(false);
+  const externalResume = useRef(false);
+  const [notificationWarning, setNotificationWarning] = useState<string | null>(null);
+  const [appIsActive, setAppIsActive] = useState(AppState.currentState === 'active');
+  const setPlaybackPhase = useCallback((phase: WalkPlaybackPhase) => {
+    playbackPhaseRef.current = phase;
+    setPlaybackPhaseState(phase);
+  }, []);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  const endLoop = useCallback(() => {
+    pendingSteps.current = 0;
+    lastStepAt.current = null;
+    setStepSessionId(null);
+    externalPause.current = false;
+    externalResume.current = false;
+    setPlaybackPhase('idle');
+  }, [setPlaybackPhase]);
   const stepCounter = useStepCounter(
-    !!childId && focused && status.playing && !loading && !error,
-    (delta) => childId && addSteps(childId, delta),
+    !!childId && focused && (Platform.OS === 'android' || appIsActive),
+    (delta) => {
+      const phase = playbackPhaseRef.current;
+      if (!childId || phase === 'idle' || delta <= 0) return;
+      addSteps(childId, delta);
+      const now = Date.now();
+      const next = phaseAfterSteps(phase, pendingSteps.current, delta);
+      pendingSteps.current = next.pendingSteps;
+      lastStepAt.current = now;
+      if (next.phase !== phase) setPlaybackPhase(next.phase);
+    },
+    stepSessionId,
   );
 
   useEffect(() => {
-    setAudioModeAsync({ playsInSilentMode: true }).catch((e: unknown) => {
+    const subscription = AppState.addEventListener('change', (nextState) => {
+      const active = nextState === 'active';
+      setAppIsActive(active);
+      if (shouldEndLoopOnAppState(Platform.OS, nextState)) {
+        endLoop();
+        player.pause();
+      }
+    });
+    return () => subscription.remove();
+  }, [endLoop, player]);
+
+  useEffect(() => {
+    if (playbackPhase !== 'playing') return;
+    const timer = setInterval(() => {
+      if (shouldAutoPause(playbackPhaseRef.current, lastStepAt.current, Date.now())) {
+        setPlaybackPhase('autoPaused');
+      }
+    }, Math.min(250, STEP_IDLE_TIMEOUT_MS));
+    return () => clearInterval(timer);
+  }, [playbackPhase, setPlaybackPhase]);
+
+  useEffect(() => {
+    const wasPlaying = lastObservedPlaying.current;
+    lastObservedPlaying.current = status.playing;
+    if (Platform.OS !== 'android') return;
+
+    const phase = playbackPhaseRef.current;
+    if (phase === 'playing' && wasPlaying && !status.playing) {
+      externalPause.current = true;
+      externalResume.current = false;
+      setPlaybackPhase('manualPaused');
+    } else if ((phase === 'manualPaused' || phase === 'autoPaused') && !wasPlaying && status.playing) {
+      externalPause.current = false;
+      externalResume.current = true;
+      lastStepAt.current = Date.now();
+      setPlaybackPhase('playing');
+    }
+  }, [setPlaybackPhase, status.playing]);
+
+  useEffect(() => {
+    const canPlayInBackground = Platform.OS === 'android';
+    if (playbackPhase === 'playing') externalResume.current = false;
+    if (
+      playbackPhase === 'playing' &&
+      focused &&
+      (appIsActive || canPlayInBackground) &&
+      !loading &&
+      !error &&
+      status.isLoaded
+    ) {
+      if (!status.playing && !externalPause.current) player.play();
+    } else if (status.playing) {
+      const externalResumePending =
+        Platform.OS === 'android' &&
+        externalResume.current &&
+        (playbackPhase === 'manualPaused' || playbackPhase === 'autoPaused');
+      if (!externalResumePending) player.pause();
+    }
+  }, [appIsActive, error, focused, loading, playbackPhase, player, status.isLoaded, status.playing]);
+
+  useEffect(() => {
+    setAudioModeAsync({
+      playsInSilentMode: true,
+      shouldPlayInBackground: Platform.OS === 'android',
+      interruptionMode: Platform.OS === 'android' ? 'doNotMix' : 'mixWithOthers',
+    }).catch((e: unknown) => {
       console.warn('Audiomodus instellen mislukt:', e);
       setError('Het geluid kon niet worden gestart. Controleer de geluidsinstellingen van je toestel.');
     });
   }, []);
+
+  useEffect(() => {
+    if (Platform.OS !== 'android') return;
+    const active =
+      status.isLoaded &&
+      (playbackPhase === 'playing' || playbackPhase === 'autoPaused' || playbackPhase === 'manualPaused');
+    try {
+      if (active) {
+        player.setActiveForLockScreen(
+          true,
+          { title: source?.title ?? book?.title ?? 'StoryWalk', artist: 'StoryWalk' },
+          { showSeekForward: true, showSeekBackward: true },
+        );
+      } else {
+        player.clearLockScreenControls();
+      }
+    } catch (cause) {
+      console.error('De bediening op het vergrendelscherm kon niet worden gestart.', cause);
+      setError('De bediening van het luisterboek op het vergrendelscherm kon niet worden gestart.');
+    }
+  }, [book?.title, playbackPhase, player, source?.title, status.isLoaded]);
 
   useEffect(() => {
     if (!child || !accountId) return;
@@ -111,7 +239,6 @@ export default function Luisterboek() {
     player.seekTo(Math.min(startAt, status.duration || startAt)).then(() => {
       if (!active) return;
       setLoading(false);
-      if (autoplay.current) player.play();
     }).catch((e: unknown) => {
       if (!active) return;
       console.warn('Audioboekpositie herstellen mislukt:', e);
@@ -124,14 +251,16 @@ export default function Luisterboek() {
   }, [focused, player, source, startAt, status.duration, status.isLoaded]);
 
   useEffect(() => {
-    if (!focused) {
+    if (!focused || shouldEndLoopOnAppState(Platform.OS, appIsActive ? 'active' : 'background')) {
+      endLoop();
       player.pause();
-      if (child) persistPosition();
-    } else if (source && preparedUri.current === source.uri && autoplay.current) {
-      player.play();
+      if (childId && bookCode) {
+        setPlaybackPosition(childId, bookCode, Math.floor(player.currentTime));
+      }
+    } else if (!appIsActive && Platform.OS === 'android' && childId && bookCode) {
+      setPlaybackPosition(childId, bookCode, Math.floor(player.currentTime));
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [focused]);
+  }, [appIsActive, bookCode, childId, focused, player, setPlaybackPosition, endLoop]);
 
   useEffect(() => {
     if (!childId || !bookCode || !status.isLoaded) return;
@@ -158,22 +287,32 @@ export default function Luisterboek() {
     if (!status.didJustFinish || !childId || !bookCode) return;
     if (finishHandled.current) return;
     finishHandled.current = true;
+    endLoop();
     player.pause();
     void player.seekTo(0);
     setPlaybackPosition(childId, bookCode, 0);
     lastListenedSecond.current = 0;
     lastSavedSecond.current = 0;
-  }, [bookCode, childId, player, setPlaybackPosition, status.didJustFinish]);
+  }, [bookCode, childId, endLoop, player, setPlaybackPosition, status.didJustFinish]);
 
   useEffect(() => {
     if (!status.error) return;
+    endLoop();
     setError('Het luisterboek kon niet worden afgespeeld. Controleer je verbinding en probeer het opnieuw.');
     setLoading(false);
-  }, [status.error]);
+  }, [endLoop, status.error]);
 
   useEffect(
     () => () => {
+      mounted.current = false;
+      playbackPhaseRef.current = 'idle';
+      pendingSteps.current = 0;
+      lastStepAt.current = null;
+      externalPause.current = false;
+      externalResume.current = false;
+      externalResume.current = false;
       player.pause();
+      player.clearLockScreenControls();
       if (childId && bookCode) {
         setPlaybackPosition(childId, bookCode, Math.floor(player.currentTime));
         if (listenedBuffer.current > 0) {
@@ -208,32 +347,68 @@ export default function Luisterboek() {
     setPlaybackPosition(child.id, bookCode, second);
   }
 
-  const togglePlay = () => {
+  const startLoop = async () => {
+    if (!source || loading || error || startPending.current) return;
+    startPending.current = true;
+    pendingSteps.current = 0;
+    lastStepAt.current = null;
+    externalPause.current = false;
+    externalResume.current = false;
+    setStepSessionId(null);
+    setPlaybackPhase('waiting');
+    setStartPermissionPending(true);
+    try {
+      if (Platform.OS === 'android') {
+        try {
+          const permission = await requestNotificationPermissionsAsync();
+          if (!mounted.current) return;
+          setNotificationWarning(
+            permission.granted
+              ? null
+              : 'Meldingen staan uit; bediening op het vergrendelscherm kan ontbreken.',
+          );
+        } catch (cause) {
+          console.warn('Toestemming voor afspeelmeldingen kon niet worden gevraagd.', cause);
+          if (mounted.current) {
+            setNotificationWarning('Afspeelmeldingen konden niet worden ingesteld.');
+          }
+        }
+      }
+      if (!mounted.current || playbackPhaseRef.current !== 'waiting') return;
+      setStepSessionId(`${Date.now()}-${++loopSessionSequence.current}`);
+      if (source.expiresAt && Date.parse(source.expiresAt) <= Date.now()) {
+        positionOverride.current = Math.floor(status.currentTime);
+        setStartAt(positionOverride.current);
+        persistPosition();
+        setLoading(true);
+        setError(null);
+        setSource(null);
+        setReload((value) => value + 1);
+      }
+    } finally {
+      startPending.current = false;
+      if (mounted.current) setStartPermissionPending(false);
+    }
+  };
+
+  const stopLoop = () => {
+    endLoop();
+    player.pause();
+    persistPosition();
+  };
+
+  const togglePlayback = () => {
     if (!source || loading || error) return;
-    if (status.playing) {
-      autoplay.current = false;
-      player.pause();
-      persistPosition();
-      return;
+    const nextPhase = phaseAfterControlTap(playbackPhaseRef.current);
+    if (nextPhase === 'waiting') {
+      void startLoop();
+    } else if (nextPhase === 'idle') {
+      stopLoop();
+    } else {
+      if (nextPhase === 'playing') lastStepAt.current = Date.now();
+      externalPause.current = false;
+      setPlaybackPhase(nextPhase);
     }
-    if (source.expiresAt && Date.parse(source.expiresAt) <= Date.now()) {
-      autoplay.current = true;
-      const position = Math.floor(status.currentTime);
-      positionOverride.current = position;
-      setStartAt(position);
-      persistPosition();
-      setLoading(true);
-      setError(null);
-      setSource(null);
-      setReload((value) => value + 1);
-      return;
-    }
-    autoplay.current = true;
-    if (status.didJustFinish) {
-      finishHandled.current = false;
-      void player.seekTo(0);
-    }
-    player.play();
   };
 
   const skip = (delta: number) => {
@@ -252,7 +427,7 @@ export default function Luisterboek() {
   const retry = () => {
     positionOverride.current = Math.floor(status.currentTime);
     setStartAt(positionOverride.current);
-    autoplay.current = true;
+    endLoop();
     setError(null);
     setLoading(true);
     setSource(null);
@@ -265,12 +440,10 @@ export default function Luisterboek() {
     setError(null);
     try {
       const position = Math.floor(status.currentTime);
-      const wasPlaying = status.playing;
       await downloadAudiobook(db, accountId, bookCode);
       setDownloaded(true);
       positionOverride.current = position;
       setStartAt(position);
-      autoplay.current = wasPlaying;
       setLoading(true);
       setSource(null);
       setReload((value) => value + 1);
@@ -289,8 +462,7 @@ export default function Luisterboek() {
           <RoundButton
             label="Speler sluiten"
             onPress={() => {
-              persistPosition();
-              player.pause();
+              stopLoop();
               router.back();
             }}
           >
@@ -335,12 +507,28 @@ export default function Luisterboek() {
           <SkipButton label={`${SKIP_SECONDS} seconden terug`} icon="rotate-ccw-30" onPress={() => skip(-SKIP_SECONDS)} />
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={status.playing ? 'Pauze' : 'Afspelen'}
-            onPress={togglePlay}
-            disabled={loading || !!error}
-            className="h-[86px] w-[86px] items-center justify-center rounded-full bg-plank-accent active:opacity-[0.85]"
+            accessibilityLabel={
+              playbackPhase === 'idle'
+                ? 'Start, wacht op drie stappen'
+                : playbackPhase === 'waiting'
+                  ? 'Stop wachten op stappen'
+                  : playbackPhase === 'playing'
+                    ? 'Pauzeer afspelen'
+                    : playbackPhase === 'manualPaused'
+                      ? 'Hervat afspelen'
+                      : 'Stop afspelen en terug naar start'
+            }
+            onPress={togglePlayback}
+            disabled={loading || !!error || stepCounter.status === 'checking'}
+            className={`h-[86px] w-[86px] items-center justify-center rounded-full active:opacity-[0.85] ${playbackPhase === 'playing' ? 'border border-plank-accent bg-plank-card' : 'bg-plank-accent'}`}
           >
-            {status.playing ? <Glyph name="pause-36" /> : <Glyph name="play-24" size={36} />}
+            {playbackPhase === 'playing' ? (
+              <Glyph name="book-open-22" size={38} />
+            ) : playbackPhase === 'waiting' || playbackPhase === 'autoPaused' ? (
+              <Glyph name="pause-36" />
+            ) : (
+              <Glyph name="play-24" size={36} />
+            )}
           </Pressable>
           <SkipButton label={`${SKIP_SECONDS} seconden vooruit`} icon="rotate-cw-30" onPress={() => skip(SKIP_SECONDS)} />
         </View>
@@ -354,6 +542,7 @@ export default function Luisterboek() {
             <PillButton label="Opnieuw proberen" variant="secondary" height={42} size={15} onPress={retry} />
           </View>
         )}
+        {notificationWarning && <T size={12} color="#8A5A00" center>{notificationWarning}</T>}
 
         <PillButton
           label={downloading ? 'Downloaden…' : downloaded ? 'Opgeslagen voor offline luisteren' : 'Bewaar voor offline luisteren'}
@@ -374,17 +563,23 @@ export default function Luisterboek() {
             <T size={13} color={plank.accent}>
               {stepCounter.status === 'checking'
                 ? 'Stappenteller wordt gestart…'
-                : stepCounter.status === 'waiting'
-                  ? 'Loop met je telefoon om stapjes te tellen'
-                  : stepCounter.status === 'active'
-                    ? `Stapjes tellen tijdens luisteren · doel ${child.settings.dailyGoal}`
-                    : stepCounter.status === 'denied'
-                      ? 'Sta fysieke activiteit toe om stapjes te tellen'
-                      : stepCounter.status === 'unavailable'
-                        ? 'Stappenteller niet beschikbaar op dit toestel'
-                        : stepCounter.status === 'error'
-                          ? `Stappentellerfout: ${stepCounter.error ?? 'onbekende fout'}`
-                          : `Start het luisterboek om stapjes te tellen · doel ${child.settings.dailyGoal}`}
+                : stepCounter.status === 'denied'
+                  ? 'Sta fysieke activiteit toe om stapjes te tellen'
+                  : stepCounter.status === 'unavailable'
+                    ? 'Stappenteller niet beschikbaar op dit toestel'
+                    : stepCounter.status === 'error'
+                      ? `Stappentellerfout: ${stepCounter.error ?? 'onbekende fout'}`
+                      : startPermissionPending
+                        ? 'Toestemming voor meldingen controleren…'
+                        : playbackPhase === 'waiting'
+                          ? `Loop om te starten · nog ${Math.max(0, STEPS_TO_START - pendingSteps.current)} stappen`
+                          : playbackPhase === 'playing'
+                            ? 'Loop door om het luisterboek af te spelen'
+                            : playbackPhase === 'autoPaused'
+                              ? 'Automatisch gepauzeerd · loop om verder te luisteren'
+                              : playbackPhase === 'manualPaused'
+                                ? 'Handmatig gepauzeerd · tik op afspelen om verder te luisteren'
+                                : `Tik op afspelen en zet ${STEPS_TO_START} stappen · doel ${child.settings.dailyGoal}`}
             </T>
           </View>
           <Glyph name="pip" size={42} />
