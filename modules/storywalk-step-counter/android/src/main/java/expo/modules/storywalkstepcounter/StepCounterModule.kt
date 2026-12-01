@@ -58,7 +58,10 @@ class StepCounterModule : Module() {
       val context = appContext.reactContext ?: return@AsyncFunction false
       val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as? android.hardware.SensorManager
         ?: return@AsyncFunction false
-      sensorManager.getDefaultSensor(android.hardware.Sensor.TYPE_STEP_COUNTER, true) != null
+      sensorManager.getDefaultSensor(android.hardware.Sensor.TYPE_STEP_COUNTER, true)
+        ?: sensorManager.getDefaultSensor(android.hardware.Sensor.TYPE_STEP_COUNTER)
+        ?: return@AsyncFunction false
+      true
     }
 
     AsyncFunction("startTracking") { sessionId: String ->
@@ -72,6 +75,7 @@ class StepCounterModule : Module() {
       } else {
         context.startService(intent)
       }
+      Unit
     }
 
     AsyncFunction("stopTracking") { sessionId: String ->
@@ -81,6 +85,7 @@ class StepCounterModule : Module() {
         putExtra(EXTRA_SESSION_ID, sessionId)
       }
       context.startService(intent)
+      Unit
     }
 
     OnDestroy {

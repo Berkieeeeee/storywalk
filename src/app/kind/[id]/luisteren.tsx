@@ -49,8 +49,6 @@ export default function Luisterboek() {
   const lastStepAt = useRef<number | null>(null);
   const loopSessionSequence = useRef(0);
   const [stepSessionId, setStepSessionId] = useState<string | null>(null);
-  const startPending = useRef(false);
-  const [startPermissionPending, setStartPermissionPending] = useState(false);
   const mounted = useRef(true);
   const lastObservedPlaying = useRef(status.playing);
   const externalPause = useRef(false);
@@ -89,6 +87,35 @@ export default function Luisterboek() {
     },
     stepSessionId,
   );
+
+  const notificationPermissionRequested = useRef(false);
+  useEffect(() => {
+    if (
+      Platform.OS !== 'android' ||
+      !stepSessionId ||
+      notificationPermissionRequested.current ||
+      (stepCounter.status !== 'waiting' && stepCounter.status !== 'active')
+    ) {
+      return;
+    }
+
+    notificationPermissionRequested.current = true;
+    requestNotificationPermissionsAsync()
+      .then((permission) => {
+        if (!mounted.current || playbackPhaseRef.current === 'idle') return;
+        setNotificationWarning(
+          permission.granted
+            ? null
+            : 'Meldingen staan uit; bediening op het vergrendelscherm kan ontbreken.',
+        );
+      })
+      .catch((cause: unknown) => {
+        console.warn('Toestemming voor afspeelmeldingen kon niet worden gevraagd.', cause);
+        if (mounted.current && playbackPhaseRef.current !== 'idle') {
+          setNotificationWarning('Afspeelmeldingen konden niet worden ingesteld.');
+        }
+      });
+  }, [stepCounter.status, stepSessionId]);
 
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (nextState) => {
@@ -347,47 +374,23 @@ export default function Luisterboek() {
     setPlaybackPosition(child.id, bookCode, second);
   }
 
-  const startLoop = async () => {
-    if (!source || loading || error || startPending.current) return;
-    startPending.current = true;
+  const startLoop = () => {
+    if (!source || loading || error) return;
     pendingSteps.current = 0;
     lastStepAt.current = null;
     externalPause.current = false;
     externalResume.current = false;
     setStepSessionId(null);
     setPlaybackPhase('waiting');
-    setStartPermissionPending(true);
-    try {
-      if (Platform.OS === 'android') {
-        try {
-          const permission = await requestNotificationPermissionsAsync();
-          if (!mounted.current) return;
-          setNotificationWarning(
-            permission.granted
-              ? null
-              : 'Meldingen staan uit; bediening op het vergrendelscherm kan ontbreken.',
-          );
-        } catch (cause) {
-          console.warn('Toestemming voor afspeelmeldingen kon niet worden gevraagd.', cause);
-          if (mounted.current) {
-            setNotificationWarning('Afspeelmeldingen konden niet worden ingesteld.');
-          }
-        }
-      }
-      if (!mounted.current || playbackPhaseRef.current !== 'waiting') return;
-      setStepSessionId(`${Date.now()}-${++loopSessionSequence.current}`);
-      if (source.expiresAt && Date.parse(source.expiresAt) <= Date.now()) {
-        positionOverride.current = Math.floor(status.currentTime);
-        setStartAt(positionOverride.current);
-        persistPosition();
-        setLoading(true);
-        setError(null);
-        setSource(null);
-        setReload((value) => value + 1);
-      }
-    } finally {
-      startPending.current = false;
-      if (mounted.current) setStartPermissionPending(false);
+    setStepSessionId(`${Date.now()}-${++loopSessionSequence.current}`);
+    if (source.expiresAt && Date.parse(source.expiresAt) <= Date.now()) {
+      positionOverride.current = Math.floor(status.currentTime);
+      setStartAt(positionOverride.current);
+      persistPosition();
+      setLoading(true);
+      setError(null);
+      setSource(null);
+      setReload((value) => value + 1);
     }
   };
 
@@ -401,7 +404,7 @@ export default function Luisterboek() {
     if (!source || loading || error) return;
     const nextPhase = phaseAfterControlTap(playbackPhaseRef.current);
     if (nextPhase === 'waiting') {
-      void startLoop();
+      startLoop();
     } else if (nextPhase === 'idle') {
       stopLoop();
     } else {
@@ -569,8 +572,6 @@ export default function Luisterboek() {
                     ? 'Stappenteller niet beschikbaar op dit toestel'
                     : stepCounter.status === 'error'
                       ? `Stappentellerfout: ${stepCounter.error ?? 'onbekende fout'}`
-                      : startPermissionPending
-                        ? 'Toestemming voor meldingen controleren…'
                         : playbackPhase === 'waiting'
                           ? `Loop om te starten · nog ${Math.max(0, STEPS_TO_START - pendingSteps.current)} stappen`
                           : playbackPhase === 'playing'

@@ -14,6 +14,7 @@ import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 
 private const val CHANNEL_ID = "storywalk-step-tracking"
@@ -32,11 +33,13 @@ class StepTrackingService : Service(), SensorEventListener {
   private var sequence = 0
   private var isRegistered = false
   private var isForeground = false
+  private var wakeLock: PowerManager.WakeLock? = null
 
   override fun onCreate() {
     super.onCreate()
     sensorManager = getSystemService(Context.SENSOR_SERVICE) as? SensorManager
     stepSensor = sensorManager?.getDefaultSensor(Sensor.TYPE_STEP_COUNTER, true)
+      ?: sensorManager?.getDefaultSensor(Sensor.TYPE_STEP_COUNTER)
   }
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -51,14 +54,19 @@ class StepTrackingService : Service(), SensorEventListener {
         return START_NOT_STICKY
       }
       ACTION_START -> {
+        if (!promoteToForeground()) {
+          emitError(requestedSession.orEmpty(), "Android kon de stappenteller-melding niet starten.")
+          stopSelf(startId)
+          return START_NOT_STICKY
+        }
         if (requestedSession.isNullOrBlank()) {
           emitError(requestedSession.orEmpty(), "De loopsessie heeft geen geldig id.")
-          stopSelf(startId)
+          stopTracking(startId)
           return START_NOT_STICKY
         }
         if (stepSensor == null) {
           emitError(requestedSession, "Er is geen stappensensor voor achtergrondgebruik beschikbaar.")
-          stopSelf(startId)
+          stopTracking(startId)
           return START_NOT_STICKY
         }
         if (sessionId != requestedSession) {
@@ -67,9 +75,9 @@ class StepTrackingService : Service(), SensorEventListener {
           lastRawCount = null
           sequence = 0
         }
-        if (!promoteToForeground()) {
-          emitError(requestedSession, "Android kon de stappenteller-melding niet starten.")
-          stopSelf(startId)
+        if (stepSensor?.isWakeUpSensor == false && !acquireWakeLock()) {
+          emitError(requestedSession, "Android kon de CPU niet actief houden voor de stappenteller.")
+          stopTracking(startId)
           return START_NOT_STICKY
         }
         if (!isRegistered) {
@@ -89,6 +97,31 @@ class StepTrackingService : Service(), SensorEventListener {
       }
     }
     return START_NOT_STICKY
+  }
+
+  private fun acquireWakeLock(): Boolean {
+    return try {
+      val powerManager = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return false
+      val lock = wakeLock ?: powerManager.newWakeLock(
+        PowerManager.PARTIAL_WAKE_LOCK,
+        "$packageName:StoryWalkStepTracking"
+      ).also {
+        it.setReferenceCounted(false)
+        wakeLock = it
+      }
+      if (!lock.isHeld) lock.acquire()
+      true
+    } catch (error: Exception) {
+      android.util.Log.e("StoryWalkStepCounter", "Could not acquire the step tracking wake lock.", error)
+      false
+    }
+  }
+
+  private fun releaseWakeLock() {
+    wakeLock?.let { lock ->
+      if (lock.isHeld) lock.release()
+    }
+    wakeLock = null
   }
 
   private fun promoteToForeground(): Boolean {
@@ -190,6 +223,7 @@ class StepTrackingService : Service(), SensorEventListener {
 
   private fun stopTracking(startId: Int) {
     unregisterSensor()
+    releaseWakeLock()
     sessionId = null
     lastRawCount = null
     if (isForeground) {
@@ -201,6 +235,7 @@ class StepTrackingService : Service(), SensorEventListener {
 
   override fun onTaskRemoved(rootIntent: Intent?) {
     unregisterSensor()
+    releaseWakeLock()
     if (isForeground) stopForeground(STOP_FOREGROUND_REMOVE)
     isForeground = false
     sessionId = null
@@ -210,6 +245,7 @@ class StepTrackingService : Service(), SensorEventListener {
 
   override fun onDestroy() {
     unregisterSensor()
+    releaseWakeLock()
     if (isForeground) stopForeground(STOP_FOREGROUND_REMOVE)
     isForeground = false
     super.onDestroy()

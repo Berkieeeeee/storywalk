@@ -13,6 +13,7 @@ function withStepCounter(config) {
     'android.permission.POST_NOTIFICATIONS',
     'android.permission.FOREGROUND_SERVICE',
     'android.permission.FOREGROUND_SERVICE_HEALTH',
+    'android.permission.WAKE_LOCK',
   ]);
 
   return withAndroidManifest(config, (config) => {

@@ -56,8 +56,12 @@ export function useStepCounter(enabled: boolean, onSteps: (delta: number) => voi
           const availableForBackground = await nativeCounter.isBackgroundAvailableAsync();
           if (cancelled) return;
           if (!availableForBackground) {
-            setStatus('unavailable');
-            return;
+            const availableInForeground = await Pedometer.isAvailableAsync();
+            if (cancelled) return;
+            if (!availableInForeground) {
+              setStatus('unavailable');
+              return;
+            }
           }
 
           const permission = await Pedometer.requestPermissionsAsync();
