@@ -16,6 +16,7 @@
     },
     "android": {
       "package": "nl.storywalk.app",
+      "googleServicesFile": "./google-services.json",
       "permissions": [
         "android.permission.ACTIVITY_RECOGNITION",
         "android.permission.ACCESS_COARSE_LOCATION",
@@ -74,6 +75,12 @@
         "expo-audio",
         {
           "enableBackgroundPlayback": true
+        }
+      ],
+      [
+        "expo-notifications",
+        {
+          "defaultChannel": "default"
         }
       ],
       "./plugins/withStepCounter"

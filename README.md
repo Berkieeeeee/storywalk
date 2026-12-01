@@ -90,6 +90,19 @@ Bouw je de app met EAS Build, dan gaat `.env` niet mee, omdat dat bestand niet i
 
 Geef het buildprofiel in `eas.json` `"environment": "production"`. Bouw je zelf met Xcode, dan leest Metro `.env` gewoon in. Stel ook `EXPO_PUBLIC_BACKEND_URL` in voor de NestJS API.
 
+## Pushmeldingen
+
+De app gebruikt `expo-notifications` en Expo Push Service. Android gebruikt
+Firebase Cloud Messaging als transport, maar de app registreert een Expo-push-token;
+verstuur Expo-tokens niet via Firebase Console. De ouder kan pushmeldingen
+inschakelen en een testmelding sturen via Ouderlijk toezicht.
+
+Push-tokenregistratie en testverzending vereisen de backendroutes en database
+uit [BACKEND_PUSH_NOTIFICATIONS_HANDOFF.md](./BACKEND_PUSH_NOTIFICATIONS_HANDOFF.md).
+Stel de FCM V1 service-account-key in bij de EAS-projectcredentials (niet in
+de app of repository) en maak daarna een nieuwe development- of productionbuild.
+Remote pushmeldingen werken niet in Expo Go.
+
 ## Styling
 
 De schermen gebruiken NativeWind 4 met Tailwind CSS 3. Gebruik `className`-utilities voor layout, kleuren en typografie. Alleen runtime-waarden die tijdens het gebruik worden berekend, zoals voortgangspercentages en gemeten posities, blijven als React Native `style`-waarden staan.

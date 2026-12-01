@@ -11,6 +11,7 @@ import { images, modelFiles } from '@/data/images';
 import { maakLokaleKopieen } from '@/data/lokaleKopie';
 import { LocalDatabase } from '@/db/LocalDatabase';
 import { AppStateProvider, useApp } from '@/state/AppState';
+import '@/state/pushNotifications';
 import { colors } from '@/theme';
 
 // Wie welk scherm mag zien. Elk scherm dat hier niet staat, vraagt om een ingelogde ouder met
