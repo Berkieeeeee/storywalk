@@ -1,6 +1,7 @@
 import { Pedometer } from 'expo-sensors';
 import { useEffect, useRef, useState } from 'react';
 import { AppState, Platform } from 'react-native';
+import { nextStepCount } from './stepPlayback';
 
 export type StepStatus = 'idle' | 'checking' | 'waiting' | 'active' | 'unavailable' | 'denied' | 'error';
 
@@ -34,7 +35,7 @@ export function useStepCounter(enabled: boolean, onSteps: (delta: number) => voi
 
     let subscription: { remove: () => void } | null = null;
     let cancelled = false;
-    let last = 0;
+    let highestCount = 0;
     let receivedSteps = false;
 
     (async () => {
@@ -55,8 +56,9 @@ export function useStepCounter(enabled: boolean, onSteps: (delta: number) => voi
 
         subscription = Pedometer.watchStepCount((result) => {
           if (cancelled) return;
-          const delta = result.steps - last;
-          last = result.steps;
+          const next = nextStepCount(highestCount, result.steps);
+          highestCount = next.highestCount;
+          const { delta } = next;
           if (delta <= 0) return;
           receivedSteps = true;
           setStatus('active');
