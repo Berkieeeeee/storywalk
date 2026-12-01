@@ -10,7 +10,7 @@ import { Avatar } from '@/components/ui';
 import { listenTime } from '@/data/tijd';
 import { AccountError } from '@/state/accounts';
 import { Child, todayKey, useApp } from '@/state/AppState';
-import { registerPushNotifications, sendTestPushNotification } from '@/state/pushNotifications';
+import { getExpoPushTokenForTesting, registerPushNotifications, sendTestPushNotification } from '@/state/pushNotifications';
 import { plank } from '@/theme';
 
 // Na het uitloggen of verwijderen stuurt src/app/_layout.tsx terug naar het begin; de schermen
@@ -66,6 +66,7 @@ function PushNotificationsCard() {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState(false);
+  const [testToken, setTestToken] = useState<string | null>(null);
 
   const enable = async () => {
     if (busy) return;
@@ -107,6 +108,29 @@ function PushNotificationsCard() {
     }
   };
 
+  const showTestToken = async () => {
+    if (busy) return;
+    setBusy(true);
+    setMessage(null);
+    setError(false);
+    try {
+      const token = await getExpoPushTokenForTesting();
+      if (!token) {
+        setMessage('Meldingen zijn niet toegestaan. Je kunt dit wijzigen in de instellingen van je telefoon.');
+        setError(true);
+        return;
+      }
+      setTestToken(token);
+      setMessage('Houd de token ingedrukt om hem te kopiëren naar Expo’s push testformulier.');
+    } catch (e) {
+      console.warn('[notifications] Could not get an Expo test token.', e);
+      setMessage(e instanceof Error ? e.message : 'Het Expo-testtoken kon niet worden opgehaald.');
+      setError(true);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <Card title="Pushmeldingen">
       <T size={14}>Kies zelf of StoryWalk meldingen op deze telefoon mag laten zien.</T>
@@ -119,6 +143,22 @@ function PushNotificationsCard() {
         disabled={busy}
         className="border border-plank-line"
       />
+      {__DEV__ && (
+        <PillButton
+          label={busy ? 'Even wachten…' : 'Expo-testtoken tonen'}
+          variant="secondary"
+          height={46}
+          size={16}
+          onPress={() => void showTestToken()}
+          disabled={busy}
+          className="border border-plank-line"
+        />
+      )}
+      {__DEV__ && testToken && (
+        <T size={12} className="break-all" selectable>
+          {testToken}
+        </T>
+      )}
       {registered && (
         <PillButton
           label="Testmelding sturen"

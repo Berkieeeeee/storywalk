@@ -17,8 +17,7 @@ if (Platform.OS !== 'web') {
   });
 }
 
-/** Requests permission, gets this installation's Expo token, and registers it with StoryWalk. */
-export async function registerPushNotifications(): Promise<boolean> {
+async function getExpoPushToken(): Promise<string | null> {
   if (Platform.OS !== 'android' && Platform.OS !== 'ios') {
     throw new Error('Pushmeldingen zijn alleen beschikbaar in de mobiele app.');
   }
@@ -33,14 +32,21 @@ export async function registerPushNotifications(): Promise<boolean> {
 
   let permissions = await Notifications.getPermissionsAsync();
   if (!permissions.granted) permissions = await Notifications.requestPermissionsAsync();
-  if (!permissions.granted) return false;
+  if (!permissions.granted) return null;
 
   const projectId = Constants.expoConfig?.extra?.eas?.projectId;
   if (typeof projectId !== 'string' || projectId.length === 0) {
     throw new Error('Het EAS-project-ID ontbreekt in de Expo-configuratie.');
   }
 
-  const expoPushToken = (await Notifications.getExpoPushTokenAsync({ projectId })).data;
+  return (await Notifications.getExpoPushTokenAsync({ projectId })).data;
+}
+
+/** Requests permission and registers this installation's Expo token with StoryWalk. */
+export async function registerPushNotifications(): Promise<boolean> {
+  const expoPushToken = await getExpoPushToken();
+  if (!expoPushToken) return false;
+
   const response = await requestApi<{ registered: boolean }>('/notifications/push-token', {
     method: 'PUT',
     body: JSON.stringify({ expoPushToken, platform: Platform.OS }),
@@ -51,6 +57,13 @@ export async function registerPushNotifications(): Promise<boolean> {
 
   await AsyncStorage.setItem(TOKEN_KEY, expoPushToken);
   return true;
+}
+
+/** Gets a token for manual testing with the Expo push notification tool. */
+export async function getExpoPushTokenForTesting() {
+  const token = await getExpoPushToken();
+  if (__DEV__ && token) console.log(`[notifications] Expo push token: ${token}`);
+  return token;
 }
 
 /** Removes this installation's token from the account before the user signs out. */
