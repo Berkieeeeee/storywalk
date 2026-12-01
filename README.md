@@ -203,7 +203,10 @@ Voor state-sync gebruikt `POST /api/sync` de acties `ping`, `load`, `sync`, `syn
 
 ## Locatie
 
-Het Locatie-scherm in de ouderomgeving (`src/app/ouder/(tabs)/locatie.tsx`) laat een kaart zien voor een wandeling samen met het kind. De kaart zelf staat in `src/components/Kaart.tsx` en gebruikt `react-native-maps`: Apple Maps op de iPhone, en Google Maps in de kleuren van het ontwerp op Android. In de browser werkt `react-native-maps` niet; daar staat een ingesloten kaart van OpenStreetMap (`src/components/Kaart.web.tsx`).
+Het Locatie-scherm in de ouderomgeving (`src/app/ouder/(tabs)/locatie.tsx`) laat een kaart zien voor een wandeling samen met het kind. De kaart verschilt per platform, maar doet overal hetzelfde:
+- **iPhone** (`src/components/Kaart.tsx`): Apple Maps, met `react-native-maps`.
+- **Android** (`src/components/Kaart.android.tsx`): een kaart van [OpenFreeMap](https://openfreemap.org) met MapLibre, in een WebView (`react-native-webview`), in de kleuren van het ontwerp. De webpagina zelf staat in `src/components/kaartHtml.ts`. OpenFreeMap is gratis, zonder account of sleutel; Google Maps heeft op Android een API key met betaalaccount nodig.
+- **Browser** (`src/components/Kaart.web.tsx`): een ingesloten kaart van OpenStreetMap.
 
 **Waar je bent.** `useLocatie` (`src/hooks/useLocatie.ts`) vraagt toestemming en volgt de plek van de telefoon met `expo-location`, zo precies als de telefoon kan (GPS, een nieuwe plek bij elke meter). Dat gebeurt alleen zolang het Locatie-scherm open is. De kaart zoomt in op de plek, tekent een cirkel voor hoe precies die is, en schuift mee als je loopt. Schuif je de kaart zelf weg, dan stopt het meeschuiven; de knop rechtsonder zoomt weer in en zet het weer aan. Onder de kaart staan het adres (via de kaartdienst van de telefoon, `useAdres`), de coördinaten, hoe precies de plek is en hoe vers, en een link om de plek in Kaarten te openen.
 
@@ -229,7 +232,7 @@ Wie naar de instellingen gaat, verlaat de app; daarna vraagt de ouderomgeving op
 
 Een punt is `{ latitude, longitude }`. Het blok "Waar wil je naartoe?" uit het ontwerp kan in de plaats komen van het blok onder de kaart in `locatie.tsx`. De kaart wordt dan vanzelf kleiner.
 
-**Expo Go en eigen builds.** In Expo Go werkt de kaart zonder extra instellingen. Voor een eigen build (EAS, TestFlight) heeft Android een Google Maps API key nodig. Zet die bij de plugins in `app.json` als `["react-native-maps", { "androidGoogleMapsApiKey": "..." }]`. Beperk de sleutel in Google Cloud tot de Android-app `nl.storywalk.app`, want hij komt in de app terecht. De iPhone heeft geen sleutel nodig.
+**Expo Go en eigen builds.** De kaart heeft geen sleutels of instellingen nodig, in Expo Go en in een eigen build. Een Android-build van voor de WebView-kaart mist `react-native-webview`; die toont een melding in plaats van de kaart, tot je een nieuwe build maakt. Laadt de kaart op Android niet (geen internet), dan staat dat op de kaart, en laadt de knop rechtsonder hem opnieuw. De bronvermelding (OpenFreeMap, OpenMapTiles, OpenStreetMap) staat rechtsboven en klapt na 5 seconden in tot een (i). Laat hem staan: die vragen ze in ruil voor de gratis kaart.
 
 **In de browser** toont de kaart één speld (`positie`, of anders `bestemming`), geen route en geen cirkel. De ingesloten kaart laadt bij elke nieuwe plek opnieuw, dus hij schuift pas mee als je 25 meter verder bent. Een adres is er in de browser niet, en de plek is op een computer vaak minder precies (via wifi).
 
@@ -261,4 +264,4 @@ StoryWalk bewaart van een kind de naam, het figuurtje, de luistertijd en luister
 
 De pincode en de login staan op het toestel in de beveiligde opslag van de telefoon (`expo-secure-store`). Wie de app verwijdert, is uitgelogd.
 
-De locatie gebruikt de app alleen zolang het Locatie-scherm open is, en ze wordt niet bewaard of naar Supabase gestuurd. Voor het adres gaan de coördinaten naar de kaartdienst van de telefoon (Apple of Google), net als de kaart zelf; in de browser gaan ze naar OpenStreetMap voor de ingesloten kaart.
+De locatie gebruikt de app alleen zolang het Locatie-scherm open is, en ze wordt niet bewaard of naar Supabase gestuurd. Voor het adres gaan de coördinaten naar de kaartdienst van de telefoon (Apple of Google). De kaart haalt de stukken kaart rond de plek op: op de iPhone bij Apple, op Android bij OpenFreeMap, in de browser bij OpenStreetMap.
