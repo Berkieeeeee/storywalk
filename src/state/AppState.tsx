@@ -8,6 +8,7 @@ import { nieuwLokaalId } from '@/db/stappen';
 import type { AudiobookCatalogDTO } from './dto';
 import { Account, checkPassword, createAccount, currentAccount, onSignedOut, removeAccount, signIn, signOut } from './accounts';
 import { clearDownloadedAudiobooks, refreshAudiobookCatalog as fetchAudiobookCatalog } from './audiobooks';
+import { unregisterPushNotifications } from './pushNotifications';
 import { clearCache, deletePin, getPin, loadCache, loadPinLock, NO_PIN_LOCK, PinLock, savePinLock, setPin } from './storage';
 import { Sync } from './sync';
 
@@ -386,6 +387,11 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
 
       logout: async () => {
         const s = sync.current;
+        try {
+          await unregisterPushNotifications();
+        } catch (e) {
+          console.warn('[notifications] Could not unregister the push token before logout.', e);
+        }
         if (s) {
           // Alles wat al in de database staat, hoeft niet op dit toestel te blijven.
           if (await s.flush()) {

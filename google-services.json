@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "442573772603",
+    "project_id": "storywalk-fbf87",
+    "storage_bucket": "storywalk-fbf87.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:442573772603:android:7d85258614c5856076891e",
+        "android_client_info": {
+          "package_name": "nl.storywalk.app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAwmRyPigZxLPKhGZ8_3BAtBZPbW5mz2B0"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
