@@ -9,14 +9,10 @@
     "userInterfaceStyle": "light",
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "nl.storywalk.app",
-      "infoPlist": {
-        "ITSAppUsesNonExemptEncryption": false
-      }
+      "bundleIdentifier": "nl.storywalk.app"
     },
     "android": {
       "package": "nl.storywalk.app",
-      "googleServicesFile": "./google-services.json",
       "permissions": [
         "android.permission.ACTIVITY_RECOGNITION",
         "android.permission.ACCESS_COARSE_LOCATION",
@@ -24,9 +20,7 @@
         "android.permission.RECORD_AUDIO",
         "android.permission.MODIFY_AUDIO_SETTINGS",
         "android.permission.FOREGROUND_SERVICE",
-        "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
-        "android.permission.POST_NOTIFICATIONS",
-        "android.permission.FOREGROUND_SERVICE_HEALTH"
+        "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"
       ],
       "adaptiveIcon": {
         "backgroundColor": "#FBF4E8",
@@ -76,14 +70,7 @@
         {
           "enableBackgroundPlayback": true
         }
-      ],
-      [
-        "expo-notifications",
-        {
-          "defaultChannel": "default"
-        }
-      ],
-      "./plugins/withStepCounter"
+      ]
     ],
     "experiments": {
       "typedRoutes": true

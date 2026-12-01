@@ -90,19 +90,6 @@ Bouw je de app met EAS Build, dan gaat `.env` niet mee, omdat dat bestand niet i
 
 Geef het buildprofiel in `eas.json` `"environment": "production"`. Bouw je zelf met Xcode, dan leest Metro `.env` gewoon in. Stel ook `EXPO_PUBLIC_BACKEND_URL` in voor de NestJS API.
 
-## Pushmeldingen
-
-De app gebruikt `expo-notifications` en Expo Push Service. Android gebruikt
-Firebase Cloud Messaging als transport, maar de app registreert een Expo-push-token;
-verstuur Expo-tokens niet via Firebase Console. De ouder kan pushmeldingen
-inschakelen en een testmelding sturen via Ouderlijk toezicht.
-
-Push-tokenregistratie en testverzending vereisen de backendroutes en database
-uit [BACKEND_PUSH_NOTIFICATIONS_HANDOFF.md](./BACKEND_PUSH_NOTIFICATIONS_HANDOFF.md).
-Stel de FCM V1 service-account-key in bij de EAS-projectcredentials (niet in
-de app of repository) en maak daarna een nieuwe development- of productionbuild.
-Remote pushmeldingen werken niet in Expo Go.
-
 ## Styling
 
 De schermen gebruiken NativeWind 4 met Tailwind CSS 3. Gebruik `className`-utilities voor layout, kleuren en typografie. Alleen runtime-waarden die tijdens het gebruik worden berekend, zoals voortgangspercentages en gemeten posities, blijven als React Native `style`-waarden staan.
@@ -188,7 +175,7 @@ De backend is de bron van waarheid voor audioboeken. Na inloggen haalt de app de
 | `src/db/audiobookStore.ts` | metadata-cache, downloadstatus, lokale bestands-URI en luisterpositie (geen SAS-URL of audiobytes) |
 | `src/state/audiobooks.ts` | catalogus verversen, audio streamen en offline downloaden |
 
-**Een boek toevoegen** doe je via de ouderomgeving → Verhalen → Audioboek uploaden. De backend slaat de metadata en bestanden op; bij de volgende catalogusrefresh verschijnt het boek op de apparaten. Verwijderde boeken en hun lokale downloads/luisterposities worden bij een succesvolle refresh opgeruimd. In de speler start afspelen na drie nieuwe stappen. Tijdens automatisch afspelen pauzeert de audio na twee seconden zonder stapupdates en hervat bij nieuwe stappen. Op Android blijft een native health foreground service stappen volgen terwijl het scherm uit is of StoryWalk op de achtergrond staat; hiervoor zijn toestemming voor fysieke activiteit en een zichtbare blijvende melding nodig. Expo Audio verzorgt achtergrondgeluid en bediening op het vergrendelscherm. Op iOS blijft de loop alleen actief zolang StoryWalk op de voorgrond staat. Android kan het tellen alsnog beëindigen wanneer de gebruiker StoryWalk geforceerd stopt of een fabrikant batterijbeheer toepast. De native service en permissies vereisen een nieuwe development- of production-build; een JavaScript-herlaadbeurt is niet genoeg.
+**Een boek toevoegen** doe je via de ouderomgeving → Verhalen → Audioboek uploaden. De backend slaat de metadata en bestanden op; bij de volgende catalogusrefresh verschijnt het boek op de apparaten. Verwijderde boeken en hun lokale downloads/luisterposities worden bij een succesvolle refresh opgeruimd. In de speler start afspelen na drie nieuwe stappen. Tijdens automatisch afspelen pauzeert de audio na twee seconden zonder stapupdates en hervat bij nieuwe stappen. Dit werkt alleen zolang StoryWalk op de voorgrond staat; Android vraagt toestemming voor fysieke activiteit. Tellen op de achtergrond wordt niet ondersteund.
 
 **De opbouw veranderen** (een tabel of kolom erbij) doe je met een nieuwe migratie onderaan `src/db/migrations.ts`. Pas een migratie die al in git staat niet meer aan en verwijder er geen: een telefoon die hem al heeft uitgevoerd, doet dat niet opnieuw. Draaien twee mensen tegelijk een nieuwe migratie met hetzelfde nummer, verwijder dan de app (of in de browser de sitegegevens) en start opnieuw.
 
