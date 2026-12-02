@@ -3,8 +3,8 @@ import { useSQLiteContext } from 'expo-sqlite';
 import React, { useEffect, useState } from 'react';
 import { ScrollView, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { AudiobookCover } from '@/components/AudiobookCover';
 import { Glyph } from '@/components/Glyph';
-import { Image } from '@/components/NativeWindImage';
 import { ChildHeader, NoChild } from '@/components/ouder';
 import { PillButton, ProgressBar, T } from '@/components/plank';
 import { longDate } from '@/data/datum';
@@ -97,13 +97,7 @@ function Today({ childId, onSelectBook }: { childId: string; onSelectBook: (chil
           {book ? (
             <>
               <View className="flex-row items-center gap-4">
-                {book.coverImagePath?.startsWith('http') ? (
-                  <Image source={{ uri: book.coverImagePath }} className="h-[126px] w-[105px] rounded-[14px]" contentFit="cover" />
-                ) : (
-                  <View className="h-[126px] w-[105px] items-center justify-center rounded-[14px] bg-plank-peach">
-                    <Glyph name="book-open-22" size={36} />
-                  </View>
-                )}
+                <AudiobookCover book={book} className="h-[126px] w-[105px] rounded-[14px]" iconSize={36} />
                 <View className="flex-1 gap-[9px]">
                   <T size={21} weight="extra" color={plank.title}>
                     {book.title}

@@ -4,7 +4,7 @@ import { getAudiobookIdMap, type LocalPlaybackPosition } from '@/db/audiobookSto
 import type {
   AppStateDTO,
   AudiobookCatalogDTO,
-  AudiobookDownloadUrlDTO,
+  AudiobookMediaUrlDTO,
   PlaybackPositionDTO,
   SyncRequestDTO,
   SyncResponseDTO,
@@ -26,6 +26,8 @@ const isAvatarKey = (avatar: string): avatar is AvatarKey => avatar === 'pip' ||
 
 const isUuid = (value: string) =>
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
+
+const audiobookCoverUrlCache = new Map<string, AudiobookMediaUrlDTO>();
 
 async function audiobookIds(db: SQLiteDatabase) {
   return getAudiobookIdMap(db);
@@ -191,8 +193,8 @@ export async function uploadAudiobook(form: FormData): Promise<AudiobookCatalogD
   return book;
 }
 
-export async function getAudiobookDownloadUrl(id: string): Promise<AudiobookDownloadUrlDTO> {
-  const signed = await requestApi<AudiobookDownloadUrlDTO>(`/audiobooks/${encodeURIComponent(id)}/download-url`, { method: 'POST' });
+export async function getAudiobookDownloadUrl(id: string): Promise<AudiobookMediaUrlDTO> {
+  const signed = await requestApi<AudiobookMediaUrlDTO>(`/audiobooks/${encodeURIComponent(id)}/download-url`, { method: 'POST' });
   if (
     typeof signed !== 'object' ||
     signed === null ||
@@ -203,5 +205,25 @@ export async function getAudiobookDownloadUrl(id: string): Promise<AudiobookDown
   ) {
     throw new AccountError('De backend gaf een ongeldige downloadlink terug.');
   }
+  return signed;
+}
+
+export async function getAudiobookCoverUrl(id: string, coverImagePath: string): Promise<AudiobookMediaUrlDTO> {
+  const cacheKey = `${id}:${coverImagePath}`;
+  const cached = audiobookCoverUrlCache.get(cacheKey);
+  if (cached && Date.parse(cached.expiresAt) > Date.now() + 60_000) return cached;
+
+  const signed = await requestApi<AudiobookMediaUrlDTO>(`/audiobooks/${encodeURIComponent(id)}/cover-url`, { method: 'POST' });
+  if (
+    typeof signed !== 'object' ||
+    signed === null ||
+    typeof signed.url !== 'string' ||
+    !/^https:\/\//i.test(signed.url) ||
+    typeof signed.expiresAt !== 'string' ||
+    !Number.isFinite(Date.parse(signed.expiresAt))
+  ) {
+    throw new AccountError('De backend gaf een ongeldige omslaglink terug.');
+  }
+  audiobookCoverUrlCache.set(cacheKey, signed);
   return signed;
 }

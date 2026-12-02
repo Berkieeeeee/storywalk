@@ -5,8 +5,8 @@ import { useSQLiteContext } from 'expo-sqlite';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, Pressable, ScrollView, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { AudiobookCover } from '@/components/AudiobookCover';
 import { Glyph } from '@/components/Glyph';
-import { Image } from '@/components/NativeWindImage';
 import { PillButton, ProgressBar, RoundButton, T } from '@/components/plank';
 import { clock } from '@/data/tijd';
 import { getAudiobookDownload, getPlaybackPosition } from '@/db/audiobookStore';
@@ -401,13 +401,12 @@ export default function Luisterboek() {
           <View className="w-11" />
         </View>
 
-        {book.coverImagePath?.startsWith('http') ? (
-          <Image source={{ uri: book.coverImagePath }} className="h-[282px] w-[282px] rounded-[14px]" contentFit="cover" accessibilityLabel={book.title} />
-        ) : (
-          <View className="h-[282px] w-[282px] items-center justify-center rounded-[14px] bg-plank-card">
-            <Glyph name="book-open-22" size={48} />
-          </View>
-        )}
+        <AudiobookCover
+          book={book}
+          className="h-[282px] w-[282px] rounded-[14px]"
+          placeholderClassName="bg-plank-card"
+          iconSize={48}
+        />
 
         <View className="self-stretch gap-1.5">
           <T size={27} weight="extra" color={plank.title} center>
