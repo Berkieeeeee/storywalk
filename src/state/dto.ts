@@ -144,7 +144,7 @@ export type AudiobookCatalogDTO = {
   fileSizeBytes: number;
 };
 
-export type AudiobookDownloadUrlDTO = {
+export type AudiobookMediaUrlDTO = {
   url: string;
   expiresAt: string;
 };

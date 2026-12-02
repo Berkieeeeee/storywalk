@@ -2,8 +2,8 @@ import { router } from 'expo-router';
 import React, { useState } from 'react';
 import { LayoutChangeEvent, Pressable, View } from 'react-native';
 import { Path } from 'react-native-svg';
+import { AudiobookCover } from '@/components/AudiobookCover';
 import { Icon } from '@/components/Icon';
-import { Image } from '@/components/NativeWindImage';
 import { Svg } from '@/components/NativeWindSvg';
 import { Avatar, Button, CircleButton, Footprints, Screen } from '@/components/ui';
 import { Glyph } from '@/components/Glyph';
@@ -71,6 +71,13 @@ export default function Avonturenpad() {
               const selected = activeBook?.id === book.id;
               const left = spot.x * sx - size / 2;
               const top = spot.y * sy - size / 2;
+              const coverStyle = {
+                width: size,
+                height: size,
+                borderRadius: size / 2,
+                borderWidth: selected ? 6 : 5,
+                borderColor: selected ? colors.orange : colors.card,
+              };
               return (
                 <Pressable
                   key={book.id}
@@ -80,20 +87,14 @@ export default function Avonturenpad() {
                   className="absolute"
                   style={{ left, top, width: size, height: size }}
                 >
-                  {book.coverImagePath?.startsWith('http') ? (
-                    <Image
-                      source={{ uri: book.coverImagePath }}
-                      style={{ width: size, height: size, borderRadius: size / 2, borderWidth: selected ? 6 : 5, borderColor: selected ? colors.orange : colors.card }}
-                      contentFit="cover"
-                    />
-                  ) : (
-                    <View
-                      className="items-center justify-center rounded-full bg-[#F5DCC3]"
-                      style={{ width: size, height: size, borderWidth: selected ? 6 : 5, borderColor: selected ? colors.orange : colors.card }}
-                    >
-                      <Glyph name="book-open-22" size={size * 0.4} />
-                    </View>
-                  )}
+                  <AudiobookCover
+                    book={book}
+                    className="rounded-full"
+                    placeholderClassName="bg-[#F5DCC3]"
+                    style={coverStyle}
+                    imageStyle={coverStyle}
+                    iconSize={size * 0.4}
+                  />
                   {selected && (
                     <View className="absolute -left-3 -bottom-1">
                       <Avatar avatar={child.avatar} size={52} border={colors.cream} />

@@ -2,8 +2,8 @@ import { router } from 'expo-router';
 import React, { useState } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { AudiobookCover } from '@/components/AudiobookCover';
 import { Glyph } from '@/components/Glyph';
-import { Image } from '@/components/NativeWindImage';
 import { ChildHeader, NoChild } from '@/components/ouder';
 import { PillButton, T } from '@/components/plank';
 import type { AudiobookCatalogDTO } from '@/state/dto';
@@ -94,6 +94,7 @@ function FilterButton({ label, selected, onPress }: { label: string; selected: b
 function OpenAudiobook({ child, book, active }: { child: Child; book: AudiobookCatalogDTO; active: boolean }) {
   const { setActiveAudiobook } = useApp();
   const durationMinutes = Math.floor(book.durationSeconds / 60);
+
   const listen = () => {
     setActiveAudiobook(child.id, book.id);
     router.push({ pathname: '/kind/[id]/luisteren', params: { id: child.id, bookId: book.id } });
@@ -102,13 +103,7 @@ function OpenAudiobook({ child, book, active }: { child: Child; book: AudiobookC
   return (
     <View className="gap-3 rounded-3xl bg-plank-card p-3.5">
       <View className="flex-row items-center gap-4">
-        {book.coverImagePath?.startsWith('http') ? (
-          <Image source={{ uri: book.coverImagePath }} className="h-[124px] w-[100px] rounded-[14px]" contentFit="cover" />
-        ) : (
-          <View className="h-[124px] w-[100px] items-center justify-center rounded-[14px] bg-plank-peach">
-            <Glyph name="book-open-22" size={34} />
-          </View>
-        )}
+        <AudiobookCover book={book} className="h-[124px] w-[100px] rounded-[14px]" iconSize={34} />
         <View className="flex-1 items-start gap-2">
           <T size={20} weight="extra" color={plank.title}>
             {book.title}
