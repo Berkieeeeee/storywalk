@@ -70,7 +70,8 @@
         {
           "enableBackgroundPlayback": true
         }
-      ]
+      ],
+      "./plugins/withStepCounter"
     ],
     "experiments": {
       "typedRoutes": true

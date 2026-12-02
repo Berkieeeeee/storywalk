@@ -3,15 +3,27 @@ import * as FileSystem from 'expo-file-system/legacy';
 import { Redirect, router, useIsFocused, useLocalSearchParams } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { AppState, Pressable, ScrollView, View } from 'react-native';
+import { AppState, Platform, Pressable, ScrollView, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { AudiobookCover } from '@/components/AudiobookCover';
 import { Glyph } from '@/components/Glyph';
 import { PillButton, ProgressBar, RoundButton, T } from '@/components/plank';
 import { clock } from '@/data/tijd';
 import { getAudiobookDownload, getPlaybackPosition } from '@/db/audiobookStore';
+import { useMovement } from '@/hooks/useMovement';
 import { useStepCounter } from '@/hooks/useStepCounter';
-import { phaseAfterControlTap, phaseAfterSteps, shouldAutoPause, STEPS_TO_START, STEP_IDLE_TIMEOUT_MS, WalkPlaybackPhase } from '@/hooks/stepPlayback';
+import { useWakkerHouden } from '@/hooks/useWakkerHouden';
+import {
+  phaseAfterControlTap,
+  phaseAfterPlayerChange,
+  phaseAfterSteps,
+  playerCommand,
+  rememberStepGap,
+  shouldAutoPause,
+  stepIdleTimeoutMs,
+  STEPS_TO_START,
+  WalkPlaybackPhase,
+} from '@/hooks/stepPlayback';
 import { downloadAudiobook, resolveAudiobookSource } from '@/state/audiobooks';
 import { todayKey, useApp } from '@/state/AppState';
 import { plank } from '@/theme';
@@ -44,11 +56,13 @@ export default function Luisterboek() {
   const positionOverride = useRef<number | null>(null);
   const finishHandled = useRef(false);
   const observedPlaying = useRef(status.playing);
-  const lockScreenPaused = useRef(false);
+  const requestedPlaying = useRef(false);
   const [playbackPhase, setPlaybackPhaseState] = useState<WalkPlaybackPhase>('idle');
   const playbackPhaseRef = useRef<WalkPlaybackPhase>('idle');
   const pendingSteps = useRef(0);
   const lastStepAt = useRef<number | null>(null);
+  const stepGaps = useRef<number[]>([]);
+  const lastMovementAt = useRef<number | null>(null);
   const [appIsActive, setAppIsActive] = useState(AppState.currentState === 'active');
   const setPlaybackPhase = useCallback((phase: WalkPlaybackPhase) => {
     playbackPhaseRef.current = phase;
@@ -57,10 +71,12 @@ export default function Luisterboek() {
   const endLoop = useCallback(() => {
     pendingSteps.current = 0;
     lastStepAt.current = null;
+    lastMovementAt.current = null;
     setPlaybackPhase('idle');
   }, [setPlaybackPhase]);
+  // Met het scherm uit blijft de stappenteller alleen aan als de luisterloop loopt.
   const stepCounter = useStepCounter(
-    !!childId && focused && appIsActive,
+    !!childId && focused && (appIsActive || playbackPhase !== 'idle'),
     (delta) => {
       const phase = playbackPhaseRef.current;
       if (!childId || phase === 'idle' || delta <= 0) return;
@@ -68,11 +84,17 @@ export default function Luisterboek() {
       const now = Date.now();
       const next = phaseAfterSteps(phase, pendingSteps.current, delta);
       pendingSteps.current = next.pendingSteps;
-      lastStepAt.current = now;
-      if (next.phase !== phase) {
-        if (next.phase === 'playing') lockScreenPaused.current = false;
-        setPlaybackPhase(next.phase);
+      if (lastStepAt.current !== null) {
+        stepGaps.current = rememberStepGap(stepGaps.current, now - lastStepAt.current);
+        if (__DEV__) {
+          console.log(
+            `Stappen +${delta}, ${now - lastStepAt.current} ms na de vorige melding (app: ${AppState.currentState}). ` +
+              `Pauze na ${stepIdleTimeoutMs(Platform.OS, stepGaps.current)} ms zonder stappen.`,
+          );
+        }
       }
+      lastStepAt.current = now;
+      if (next.phase !== phase) setPlaybackPhase(next.phase);
     },
   );
 
@@ -83,40 +105,63 @@ export default function Luisterboek() {
     return () => subscription.remove();
   }, []);
 
-  useEffect(() => {
-    if (!appIsActive || playbackPhase !== 'playing') return;
-    const timer = setInterval(() => {
-      if (shouldAutoPause(playbackPhaseRef.current, lastStepAt.current, Date.now())) {
-        setPlaybackPhase('autoPaused');
+  // Op de iPhone: zolang de telefoon beweegt zoals bij lopen, pauzeert het boek niet, ook als de
+  // stappenteller zijn volgende groepje stappen nog niet heeft gemeld.
+  useMovement(focused && playbackPhase !== 'idle', () => {
+    lastMovementAt.current = Date.now();
+  });
+
+  const checkAutoPause = useCallback(() => {
+    const timeout = stepIdleTimeoutMs(Platform.OS, stepGaps.current);
+    const now = Date.now();
+    if (shouldAutoPause(playbackPhaseRef.current, lastStepAt.current, now, timeout, lastMovementAt.current)) {
+      if (__DEV__ && lastStepAt.current !== null) {
+        console.log(
+          `Automatisch gepauzeerd: ${now - lastStepAt.current} ms geen stappen (grens ${timeout} ms), ` +
+            `${lastMovementAt.current === null ? 'geen beweging gemeten' : `laatste beweging ${now - lastMovementAt.current} ms geleden`} ` +
+            `(app: ${AppState.currentState}).`,
+        );
       }
-    }, Math.min(250, STEP_IDLE_TIMEOUT_MS));
+      setPlaybackPhase('autoPaused');
+    }
+  }, [setPlaybackPhase]);
+
+  useEffect(() => {
+    if (playbackPhase !== 'playing') return;
+    const timer = setInterval(checkAutoPause, 250);
     return () => clearInterval(timer);
-  }, [appIsActive, playbackPhase, setPlaybackPhase]);
+  }, [checkAutoPause, playbackPhase]);
+
+  // Android zet timers stil met het scherm uit, dus dan vuurt de interval hierboven niet. De speler meldt
+  // tijdens het afspelen wel elke seconde zijn positie: die melding is dan de klok voor de automatische pauze.
+  useEffect(() => {
+    checkAutoPause();
+  }, [checkAutoPause, status.currentTime]);
+
+  // Op de iPhone legt iOS de app stil zodra het geluid stopt. Speel stilte zolang de loop op stappen wacht.
+  useWakkerHouden(playbackPhase === 'waiting' || playbackPhase === 'autoPaused');
 
   useEffect(() => {
     if (observedPlaying.current === status.playing) return;
-    const wasPlaying = observedPlaying.current;
     observedPlaying.current = status.playing;
-    if (playbackPhaseRef.current === 'playing' && wasPlaying && !status.playing) {
-      lockScreenPaused.current = true;
-      setPlaybackPhase('manualPaused');
-    } else if (
-      (playbackPhaseRef.current === 'manualPaused' || playbackPhaseRef.current === 'autoPaused') &&
-      !wasPlaying &&
-      status.playing
-    ) {
-      lockScreenPaused.current = false;
-      lastStepAt.current = Date.now();
-      setPlaybackPhase('playing');
-    }
-  }, [setPlaybackPhase, status.playing]);
+    // De speler laadt meer audio (bij streamen); niemand tikte op pauze. Hij gaat daarna vanzelf verder.
+    if (!status.playing && status.isBuffering) return;
+    const phase = playbackPhaseRef.current;
+    const next = phaseAfterPlayerChange(phase, status.playing, requestedPlaying.current);
+    requestedPlaying.current = status.playing;
+    if (next === phase) return;
+    if (next === 'playing') lastStepAt.current = Date.now();
+    setPlaybackPhase(next);
+  }, [setPlaybackPhase, status.isBuffering, status.playing]);
 
   useEffect(() => {
-    if (playbackPhase === 'playing' && focused && !loading && !error && status.isLoaded) {
-      if (!status.playing && !lockScreenPaused.current) player.play();
-    } else if (status.playing && !((playbackPhase === 'manualPaused' || playbackPhase === 'autoPaused') && !lockScreenPaused.current)) {
-      player.pause();
-    }
+    // De ref en niet de state: het effect hierboven kan de fase in deze render al hebben veranderd,
+    // bijvoorbeeld na afspelen op het vergrendelscherm. Dan mag de speler niet meteen weer pauzeren.
+    const command = playerCommand(playbackPhaseRef.current, focused && !loading && !error && status.isLoaded, status.playing);
+    if (!command) return;
+    requestedPlaying.current = command === 'play';
+    if (command === 'play') player.play();
+    else player.pause();
   }, [error, focused, loading, playbackPhase, player, status.isLoaded, status.playing]);
 
   useEffect(() => {
@@ -309,7 +354,7 @@ export default function Luisterboek() {
     if (!source || loading || error) return;
     pendingSteps.current = 0;
     lastStepAt.current = null;
-    lockScreenPaused.current = false;
+    lastMovementAt.current = null;
     setPlaybackPhase('waiting');
     if (source.expiresAt && Date.parse(source.expiresAt) <= Date.now()) {
       positionOverride.current = Math.floor(status.currentTime);
@@ -324,7 +369,6 @@ export default function Luisterboek() {
 
   const stopLoop = () => {
     endLoop();
-    lockScreenPaused.current = false;
     player.pause();
     persistPosition();
   };
