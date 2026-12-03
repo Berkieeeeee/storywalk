@@ -1,17 +1,31 @@
 import { requireOptionalNativeModule, type EventSubscription } from 'expo';
 
-export type AndroidStepEvent = {
-  sessionId: string;
-  sequence: number;
-  delta: number;
+export type WalkingState = 'walking' | 'still' | 'unknown';
+
+export type WalkingUpdate = {
+  state: WalkingState;
+  steps: number;
+  timestamp: number;
+  sessionId?: string;
+  manualPaused?: boolean;
   error?: string;
 };
 
-type StepCounterModule = {
-  addListener(eventName: 'onStepEvent', listener: (event: AndroidStepEvent) => void): EventSubscription;
-  isBackgroundAvailableAsync(): Promise<boolean>;
-  startTracking(sessionId: string): Promise<void>;
-  stopTracking(sessionId: string): Promise<void>;
+export type WalkingCapabilities = {
+  stepCounter: boolean;
+  activityRecognition: boolean;
 };
 
-export const AndroidStepCounter = requireOptionalNativeModule<StepCounterModule>('StoryWalkStepCounter');
+type WalkingDetectionModule = {
+  addListener(eventName: 'onWalkingUpdate', listener: (update: WalkingUpdate) => void): EventSubscription;
+  isAvailableAsync(): Promise<WalkingCapabilities>;
+  startTracking(sessionId: string): Promise<void>;
+  stopTracking(sessionId: string): Promise<void>;
+  getCurrentState(): Promise<WalkingState>;
+  getCurrentSteps(): Promise<number>;
+  refreshAsync(): Promise<WalkingUpdate>;
+  setManualPaused(paused: boolean): Promise<void>;
+  setAudioControlsActive(active: boolean): Promise<void>;
+};
+
+export const WalkingDetection = requireOptionalNativeModule<WalkingDetectionModule>('StoryWalkWalkingDetection');

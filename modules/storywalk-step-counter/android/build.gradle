@@ -9,3 +9,9 @@ version = '1.0.0'
 android {
   namespace "expo.modules.storywalkstepcounter"
 }
+
+dependencies {
+  implementation 'com.google.android.gms:play-services-location:21.3.0'
+  implementation 'androidx.media3:media3-session:1.9.1'
+  implementation 'androidx.core:core-ktx:1.15.0'
+}

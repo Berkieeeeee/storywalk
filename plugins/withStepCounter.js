@@ -6,6 +6,7 @@ const {
 
 const pkg = require('../package.json');
 const SERVICE_NAME = 'expo.modules.storywalkstepcounter.StepTrackingService';
+const RECEIVER_NAME = 'expo.modules.storywalkstepcounter.ActivityTransitionReceiver';
 
 function withStepCounter(config) {
   config = AndroidConfig.Permissions.withPermissions(config, [
@@ -34,6 +35,20 @@ function withStepCounter(config) {
       service.$ = { ...service.$, ...definition.$ };
     } else {
       application.service.push(definition);
+    }
+
+    application.receiver ??= [];
+    const receiver = application.receiver.find((entry) => entry.$?.['android:name'] === RECEIVER_NAME);
+    const receiverDefinition = {
+      $: {
+        'android:name': RECEIVER_NAME,
+        'android:exported': 'false',
+      },
+    };
+    if (receiver) {
+      receiver.$ = { ...receiver.$, ...receiverDefinition.$ };
+    } else {
+      application.receiver.push(receiverDefinition);
     }
 
     return config;

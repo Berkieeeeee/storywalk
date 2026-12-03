@@ -10,18 +10,13 @@ import { Glyph } from '@/components/Glyph';
 import { PillButton, ProgressBar, RoundButton, T } from '@/components/plank';
 import { clock } from '@/data/tijd';
 import { getAudiobookDownload, getPlaybackPosition } from '@/db/audiobookStore';
-import { useMovement } from '@/hooks/useMovement';
-import { useStepCounter } from '@/hooks/useStepCounter';
-import { useWakkerHouden } from '@/hooks/useWakkerHouden';
+import { useWalkingDetection } from '@/hooks/useWalkingDetection';
+import { WalkingDetection, type WalkingState, type WalkingUpdate } from '@/platform/walking/WalkingDetection';
 import {
   phaseAfterControlTap,
   phaseAfterPlayerChange,
-  phaseAfterSteps,
+  phaseAfterWalkingUpdate,
   playerCommand,
-  rememberStepGap,
-  shouldAutoPause,
-  stepIdleTimeoutMs,
-  STEPS_TO_START,
   WalkPlaybackPhase,
 } from '@/hooks/stepPlayback';
 import { downloadAudiobook, resolveAudiobookSource } from '@/state/audiobooks';
@@ -58,89 +53,35 @@ export default function Luisterboek() {
   const finishHandled = useRef(false);
   const observedPlaying = useRef(status.playing);
   const requestedPlaying = useRef(false);
+  const walkingStateRef = useRef<WalkingState>('unknown');
   const [playbackPhase, setPlaybackPhaseState] = useState<WalkPlaybackPhase>('idle');
   const playbackPhaseRef = useRef<WalkPlaybackPhase>('idle');
-  const pendingSteps = useRef(0);
-  const lastStepAt = useRef<number | null>(null);
-  const stepGaps = useRef<number[]>([]);
-  const lastMovementAt = useRef<number | null>(null);
-  const [appIsActive, setAppIsActive] = useState(AppState.currentState === 'active');
+  const lastReportedSteps = useRef(0);
   const setPlaybackPhase = useCallback((phase: WalkPlaybackPhase) => {
     playbackPhaseRef.current = phase;
     setPlaybackPhaseState(phase);
   }, []);
   const endLoop = useCallback(() => {
-    pendingSteps.current = 0;
-    lastStepAt.current = null;
-    lastMovementAt.current = null;
+    lastReportedSteps.current = 0;
+    walkingStateRef.current = 'unknown';
     setPlaybackPhase('idle');
   }, [setPlaybackPhase]);
-  // Met het scherm uit blijft de stappenteller alleen aan als de luisterloop loopt.
-  const stepCounter = useStepCounter(
-    !!childId && focused && (appIsActive || playbackPhase !== 'idle'),
-    (delta) => {
-      const phase = playbackPhaseRef.current;
-      if (!childId || phase === 'idle' || delta <= 0) return;
-      addSteps(childId, delta);
-      const now = Date.now();
-      const next = phaseAfterSteps(phase, pendingSteps.current, delta);
-      pendingSteps.current = next.pendingSteps;
-      if (lastStepAt.current !== null) {
-        stepGaps.current = rememberStepGap(stepGaps.current, now - lastStepAt.current);
-        if (__DEV__) {
-          console.log(
-            `Stappen +${delta}, ${now - lastStepAt.current} ms na de vorige melding (app: ${AppState.currentState}). ` +
-              `Pauze na ${stepIdleTimeoutMs(Platform.OS, stepGaps.current)} ms zonder stappen.`,
-          );
-        }
+  const walkingDetection = useWalkingDetection(
+    !!childId && focused && playbackPhase !== 'idle',
+    (update: WalkingUpdate) => {
+      if (!childId || playbackPhaseRef.current === 'idle') return;
+      walkingStateRef.current = update.state;
+      const delta = Math.max(0, update.steps - lastReportedSteps.current);
+      lastReportedSteps.current = Math.max(lastReportedSteps.current, update.steps);
+      if (delta > 0) addSteps(childId, delta);
+      if (__DEV__) {
+        console.log(`Loopstatus ${update.state}, ${update.steps} sessiestappen (${AppState.currentState}).`);
       }
-      lastStepAt.current = now;
-      if (next.phase !== phase) setPlaybackPhase(next.phase);
+      const phase = playbackPhaseRef.current;
+      const next = phaseAfterWalkingUpdate(phase, update.state, update.manualPaused);
+      if (next !== phase) setPlaybackPhase(next);
     },
   );
-
-  useEffect(() => {
-    const subscription = AppState.addEventListener('change', (nextState) => {
-      setAppIsActive(nextState === 'active');
-    });
-    return () => subscription.remove();
-  }, []);
-
-  // Op de iPhone: zolang de telefoon beweegt zoals bij lopen, pauzeert het boek niet, ook als de
-  // stappenteller zijn volgende groepje stappen nog niet heeft gemeld.
-  useMovement(focused && playbackPhase !== 'idle', () => {
-    lastMovementAt.current = Date.now();
-  });
-
-  const checkAutoPause = useCallback(() => {
-    const timeout = stepIdleTimeoutMs(Platform.OS, stepGaps.current);
-    const now = Date.now();
-    if (shouldAutoPause(playbackPhaseRef.current, lastStepAt.current, now, timeout, lastMovementAt.current)) {
-      if (__DEV__ && lastStepAt.current !== null) {
-        console.log(
-          `Automatisch gepauzeerd: ${now - lastStepAt.current} ms geen stappen (grens ${timeout} ms), ` +
-            `${lastMovementAt.current === null ? 'geen beweging gemeten' : `laatste beweging ${now - lastMovementAt.current} ms geleden`} ` +
-            `(app: ${AppState.currentState}).`,
-        );
-      }
-      setPlaybackPhase('autoPaused');
-    }
-  }, [setPlaybackPhase]);
-
-  useEffect(() => {
-    if (playbackPhase !== 'playing') return;
-    const timer = setInterval(checkAutoPause, 250);
-    return () => clearInterval(timer);
-  }, [checkAutoPause, playbackPhase]);
-
-  // Android zet timers stil met het scherm uit, dus dan vuurt de interval hierboven niet. De speler meldt
-  // tijdens het afspelen wel elke seconde zijn positie: die melding is dan de klok voor de automatische pauze.
-  useEffect(() => {
-    checkAutoPause();
-  }, [checkAutoPause, status.currentTime]);
-
-  // Op de iPhone legt iOS de app stil zodra het geluid stopt. Speel stilte zolang de loop op stappen wacht.
-  useWakkerHouden(playbackPhase === 'waiting' || playbackPhase === 'autoPaused');
 
   useEffect(() => {
     if (observedPlaying.current === status.playing) return;
@@ -148,10 +89,18 @@ export default function Luisterboek() {
     // De speler laadt meer audio (bij streamen); niemand tikte op pauze. Hij gaat daarna vanzelf verder.
     if (!status.playing && status.isBuffering) return;
     const phase = playbackPhaseRef.current;
-    const next = phaseAfterPlayerChange(phase, status.playing, requestedPlaying.current);
+    const next = phaseAfterPlayerChange(phase, status.playing, requestedPlaying.current, walkingStateRef.current);
     requestedPlaying.current = status.playing;
     if (next === phase) return;
-    if (next === 'playing') lastStepAt.current = Date.now();
+    if (next === 'manualPaused') {
+      void WalkingDetection?.setManualPaused(true).catch((cause: unknown) => {
+        console.error('De handmatige pauze kon niet aan loopdetectie worden doorgegeven.', cause);
+      });
+    } else if (phase === 'manualPaused') {
+      void WalkingDetection?.setManualPaused(false).catch((cause: unknown) => {
+        console.error('De handmatige hervatting kon niet aan loopdetectie worden doorgegeven.', cause);
+      });
+    }
     setPlaybackPhase(next);
   }, [setPlaybackPhase, status.isBuffering, status.playing]);
 
@@ -179,6 +128,11 @@ export default function Luisterboek() {
   useEffect(() => {
     if (!status.isLoaded || !['waiting', 'playing', 'autoPaused', 'manualPaused'].includes(playbackPhase)) {
       player.clearLockScreenControls();
+      if (Platform.OS === 'android') {
+        void WalkingDetection?.setAudioControlsActive(false).catch((cause: unknown) => {
+          console.error('De audio-bediening kon niet worden uitgeschakeld.', cause);
+        });
+      }
       return;
     }
     try {
@@ -187,6 +141,11 @@ export default function Luisterboek() {
         { title: source?.title ?? book?.title ?? 'StoryWalk', artist: 'StoryWalk' },
         { showSeekForward: true, showSeekBackward: true },
       );
+      if (Platform.OS === 'android') {
+        void WalkingDetection?.setAudioControlsActive(true).catch((cause: unknown) => {
+          console.error('De audio-bediening kon niet aan de achtergrondservice worden gekoppeld.', cause);
+        });
+      }
     } catch (cause) {
       console.error('Bediening van het luisterboek op het vergrendelscherm kon niet worden gestart.', cause);
       setError('Bediening op het vergrendelscherm kon niet worden gestart.');
@@ -263,7 +222,6 @@ export default function Luisterboek() {
   useEffect(() => {
     if (!focused) {
       endLoop();
-      player.pause();
       if (childId && bookCode) {
         setPlaybackPosition(childId, bookCode, Math.floor(player.currentTime));
       }
@@ -296,7 +254,7 @@ export default function Luisterboek() {
     if (finishHandled.current) return;
     finishHandled.current = true;
     endLoop();
-    player.pause();
+    if (observedPlaying.current) player.pause();
     void player.seekTo(0);
     setPlaybackPosition(childId, bookCode, 0);
     lastListenedSecond.current = 0;
@@ -313,10 +271,9 @@ export default function Luisterboek() {
   useEffect(
     () => () => {
       playbackPhaseRef.current = 'idle';
-      pendingSteps.current = 0;
-      lastStepAt.current = null;
+      lastReportedSteps.current = 0;
       player.clearLockScreenControls();
-      player.pause();
+      if (observedPlaying.current) player.pause();
       if (childId && bookCode) {
         setPlaybackPosition(childId, bookCode, Math.floor(player.currentTime));
         if (listenedBuffer.current > 0) {
@@ -364,9 +321,11 @@ export default function Luisterboek() {
         setNotificationWarning('De stappentellermelding kon niet worden ingeschakeld.');
       }
     }
-    pendingSteps.current = 0;
-    lastStepAt.current = null;
-    lastMovementAt.current = null;
+    lastReportedSteps.current = 0;
+    walkingStateRef.current = 'unknown';
+    void WalkingDetection?.setManualPaused(false).catch((cause: unknown) => {
+      console.error('De handmatige pauze kon niet worden gewist bij het starten.', cause);
+    });
     setPlaybackPhase('waiting');
     if (source.expiresAt && Date.parse(source.expiresAt) <= Date.now()) {
       positionOverride.current = Math.floor(status.currentTime);
@@ -381,7 +340,6 @@ export default function Luisterboek() {
 
   const stopLoop = () => {
     endLoop();
-    player.pause();
     persistPosition();
   };
 
@@ -491,7 +449,7 @@ export default function Luisterboek() {
             accessibilityRole="button"
             accessibilityLabel={
               playbackPhase === 'idle'
-                ? 'Start, wacht op drie stappen'
+                ? 'Start, wacht tot je gaat lopen'
                 : playbackPhase === 'waiting'
                   ? 'Terug naar start'
                   : playbackPhase === 'playing'
@@ -499,7 +457,11 @@ export default function Luisterboek() {
                     : 'Stop wachten op stappen'
             }
             onPress={togglePlayback}
-            disabled={loading || !!error || stepCounter.status === 'checking' || stepCounter.status === 'idle'}
+            disabled={
+              loading ||
+              !!error ||
+              (playbackPhase !== 'idle' && walkingDetection.status === 'checking')
+            }
             className={`h-[86px] w-[86px] items-center justify-center rounded-full active:opacity-[0.85] ${playbackPhase === 'playing' ? 'border border-plank-accent bg-plank-card' : 'bg-plank-accent'}`}
           >
             {playbackPhase === 'playing' ? (
@@ -540,23 +502,25 @@ export default function Luisterboek() {
               {stepsToday} stappen
             </T>
             <T size={13} color={plank.accent}>
-              {notificationWarning
-                ? notificationWarning
-                : stepCounter.status === 'checking'
+              {walkingDetection.status === 'checking'
                 ? 'Stappenteller wordt gestart…'
-                : stepCounter.status === 'denied'
+                : walkingDetection.status === 'denied'
                   ? 'Sta fysieke activiteit toe om stapjes te tellen'
-                  : stepCounter.status === 'unavailable'
-                    ? 'Stappenteller niet beschikbaar op dit toestel'
-                    : stepCounter.status === 'error'
-                      ? `Stappentellerfout: ${stepCounter.error ?? 'onbekende fout'}`
+                  : walkingDetection.status === 'unavailable'
+                    ? 'Loopdetectie niet beschikbaar op dit toestel'
+                    : walkingDetection.status === 'error'
+                      ? `Loopdetectiefout: ${walkingDetection.error ?? 'onbekende fout'}`
+                      : walkingDetection.status === 'active' && !walkingDetection.capabilities?.stepCounter
+                        ? 'Geen stappenteller beschikbaar; loopdetectie bedient wel de audio'
+                      : notificationWarning
+                        ? notificationWarning
                       : playbackPhase === 'waiting'
-                        ? `Loop om te starten · nog ${Math.max(0, STEPS_TO_START - pendingSteps.current)} stappen`
+                        ? 'Wacht tot de loopdetectie lopen meldt'
                         : playbackPhase === 'playing'
                           ? 'Loop door om het luisterboek af te spelen'
                           : playbackPhase === 'autoPaused'
                             ? 'Automatisch gepauzeerd · loop om verder te luisteren'
-                            : `Tik op afspelen en zet ${STEPS_TO_START} stappen · doel ${child.settings.dailyGoal}`}
+                            : `Tik op afspelen en begin te lopen · doel ${child.settings.dailyGoal}`}
             </T>
           </View>
           <Glyph name="pip" size={42} />
