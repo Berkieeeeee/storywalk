@@ -38,6 +38,9 @@ export type Child = {
   activeStoryId: string;
   progress: Record<string, StoryProgress>;
   stickers: string[];
+  ownedStickers: string[];
+  coins: number;
+  ownedTreasures: string[];
 };
 
 export type State = {
@@ -137,6 +140,10 @@ type Ctx = {
   /** Of dit de pincode is. Telt foute pogingen; tijdens de wachttijd is het antwoord altijd nee. */
   verifyPin: (pin: string) => Promise<boolean>;
   changePin: (pin: string) => Promise<void>;
+  /**  gamify onderdelen: */
+  addCoins: (id: string, amount: number, reason: string) => void;
+  buyTreasure: (id: string, treasureId: string, price: number) => boolean;
+  addSticker: (id: string, stickerId: string) => void;
 };
 
 const AppContext = createContext<Ctx | null>(null);
@@ -148,12 +155,15 @@ function makeChild(id: string, name: string, avatar: AvatarKey): Child {
     avatar,
     settings: { ...defaultSettings },
     totalSteps: 0,
+    coins: 0,
     days: {},
     listened: {},
     seenUnlocks: stories.filter((s) => s.unlockAt === 0).map((s) => s.id),
     activeStoryId: stories[0].id,
     progress: {},
     stickers: [],
+    ownedStickers: [],
+    ownedTreasures: [],
   };
 }
 
@@ -386,6 +396,38 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
             progress: p.done ? c.progress : { ...c.progress, [c.activeStoryId]: { ...p, bank: p.bank + steps } },
           };
         });
+      },
+
+      addCoins: (id, amount, reason) => {
+        if (amount <= 0) return;
+
+        updateChild(id, (c) => ({
+          ...c,
+          coins: c.coins + amount,
+        }));
+      },
+
+      buyTreasure: (id, treasureId, price) => {
+        const child = state.children.find((c) => c.id === id);
+        if (!child || child.coins < price) return false;
+        if (child.ownedTreasures.includes(treasureId)) return false;
+
+        updateChild(id, (c) => ({
+          ...c,
+          coins: c.coins - price,
+          ownedTreasures: [...c.ownedTreasures, treasureId],
+        }));
+
+        return true;
+      },
+
+      addSticker: (id, stickerId) => {
+        updateChild(id, (c) => ({
+          ...c,
+          ownedStickers: c.ownedStickers.includes(stickerId)
+          ? c.ownedStickers
+          : [...c.ownedStickers, stickerId],
+        }));
       },
 
       addListened: (id, seconds) => {
