@@ -1,6 +1,9 @@
 {
-  "platforms": ["android"],
+  "platforms": ["apple", "android"],
+  "apple": {
+    "modules": ["WalkingDetectionModule"]
+  },
   "android": {
-    "modules": ["expo.modules.storywalkstepcounter.StepCounterModule"]
+    "modules": ["expo.modules.storywalkstepcounter.WalkingDetectionModule"]
   }
 }
