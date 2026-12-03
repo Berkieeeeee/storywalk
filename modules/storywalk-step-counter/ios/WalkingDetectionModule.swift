@@ -3,7 +3,7 @@ import ExpoModulesCore
 import Foundation
 
 private let WALKING_EVENT = "onWalkingUpdate"
-private let STOP_WALKING_DELAY_SECONDS = 5.0
+private let STOP_WALKING_DELAY_SECONDS = 3.0
 
 private enum WalkingState: String {
   case walking

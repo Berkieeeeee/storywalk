@@ -110,6 +110,7 @@ class WalkingDetectionModule : Module() {
       } else {
         context.startService(intent)
       }
+      Unit
     }
 
     AsyncFunction("stopTracking") { sessionId: String ->
@@ -120,6 +121,7 @@ class WalkingDetectionModule : Module() {
           putExtra(EXTRA_SESSION_ID, sessionId)
         },
       )
+      Unit
     }
 
     AsyncFunction("getCurrentState") {
@@ -162,6 +164,7 @@ class WalkingDetectionModule : Module() {
           putExtra(EXTRA_AUDIO_CONTROLS_ACTIVE, active)
         },
       )
+      Unit
     }
 
     OnDestroy {

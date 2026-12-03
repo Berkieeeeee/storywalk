@@ -35,7 +35,7 @@ import com.google.common.util.concurrent.ListenableFuture
 private const val CHANNEL_ID = "storywalk-step-tracking"
 private const val NOTIFICATION_ID = 8702
 private const val AUDIO_CONTROLS_SERVICE = "expo.modules.audio.service.AudioControlsService"
-private const val STOP_WALKING_DELAY_MS = 5_000L
+private const val STOP_WALKING_DELAY_MS = 3_000L
 private const val WAKE_AFTER_EVENT_MS = 10_000L
 
 class StepTrackingService : Service(), SensorEventListener {
