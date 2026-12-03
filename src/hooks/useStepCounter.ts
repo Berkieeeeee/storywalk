@@ -9,8 +9,8 @@ export type StepStatus = 'idle' | 'checking' | 'waiting' | 'active' | 'unavailab
 /**
  * Telt stappen zolang `enabled` aan staat, ook met het scherm uit.
  *
- * - Android: via de eigen stappendienst in modules/storywalk-step-counter. Zit die niet in de build
- *   (een oude build), dan telt expo-sensors, maar alleen met het scherm aan.
+ * - Android: via de eigen stappendienst in modules/storywalk-step-counter, met een wake-up stappensensor.
+ *   Zit die niet in de build of telefoon, dan telt expo-sensors, maar alleen met het scherm aan.
  * - iPhone: expo-sensors stopt met tellen zodra de app op de achtergrond staat. Dan vraagt deze hook
  *   elke seconde zelf het aantal stappen op.
  */
@@ -67,9 +67,8 @@ export function useStepCounter(enabled: boolean, onSteps: (delta: number) => voi
 
     (async () => {
       try {
-        // Een oudere build heeft een stappendienst die alleen een sensor accepteert die de telefoon zelf wekt.
-        // Heeft de telefoon die niet, dan telt expo-sensors: dan wel met het scherm aan, maar niet met het scherm uit.
-        if (Platform.OS === 'android' && AndroidStepCounter && (await AndroidStepCounter.isBackgroundAvailableAsync().catch(() => false))) {
+        // Een wake-up stappensensor is nodig om ook met het scherm uit meteen een stap te melden.
+        if (Platform.OS === 'android' && AndroidStepCounter && (await AndroidStepCounter.isBackgroundAvailableAsync())) {
           nativeCounter = AndroidStepCounter;
         }
         if (cancelled) return;

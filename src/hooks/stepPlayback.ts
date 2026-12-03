@@ -1,5 +1,5 @@
 export const STEPS_TO_START = 3;
-export const STEP_IDLE_TIMEOUT_MS = 2_000;
+export const STEP_IDLE_TIMEOUT_MS = 3_000;
 
 /** De iPhone meldt stappen in groepjes om de paar seconden, dus daar wacht de app vanaf het begin langer. */
 export const IOS_STEP_IDLE_TIMEOUT_MS = 5_000;
@@ -10,14 +10,12 @@ export const MAX_STEP_IDLE_TIMEOUT_MS = 10_000;
 const REMEMBERED_STEP_GAPS = 4;
 
 /**
- * Hoe lang het boek doorspeelt zonder nieuwe stappen. Telefoons melden stappen niet per stap maar in
- * groepjes: de ene om de seconde, de andere om de paar seconden. Daarom wacht de app minstens twee keer
- * zo lang als het grootste gat tussen de laatste meldingen, anders pauzeert het boek tussen twee
- * meldingen door terwijl het kind gewoon loopt.
+ * Android meldt stappen met TYPE_STEP_DETECTOR per stap. Op iOS komen stappen in groepjes, dus daar
+ * leert de app de tussenpozen om niet tussen meldingen door te pauzeren.
  */
 export function stepIdleTimeoutMs(platform: string, recentGaps: readonly number[] = []) {
   const floor = platform === 'ios' ? IOS_STEP_IDLE_TIMEOUT_MS : STEP_IDLE_TIMEOUT_MS;
-  const longestGap = recentGaps.length > 0 ? Math.max(...recentGaps) : 0;
+  const longestGap = platform === 'ios' && recentGaps.length > 0 ? Math.max(...recentGaps) : 0;
   return Math.min(MAX_STEP_IDLE_TIMEOUT_MS, Math.max(floor, longestGap * 2));
 }
 

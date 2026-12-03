@@ -58,8 +58,7 @@ class StepCounterModule : Module() {
       val context = appContext.reactContext ?: return@AsyncFunction false
       val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as? android.hardware.SensorManager
         ?: return@AsyncFunction false
-      sensorManager.getDefaultSensor(android.hardware.Sensor.TYPE_STEP_COUNTER, true) != null ||
-        sensorManager.getDefaultSensor(android.hardware.Sensor.TYPE_STEP_COUNTER) != null
+      sensorManager.getDefaultSensor(android.hardware.Sensor.TYPE_STEP_DETECTOR, true) != null
     }
 
     AsyncFunction("startTracking") { sessionId: String ->

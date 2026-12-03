@@ -25,17 +25,13 @@ private const val EXTRA_SEQUENCE = "sequence"
 private const val EXTRA_DELTA = "delta"
 private const val EXTRA_ERROR = "error"
 
-/** Na elke stap blijft de processor zo lang wakker, zodat de app het luisterboek ook met het scherm uit kan hervatten. */
-private const val WAKKER_NA_STAP_MS = 60_000L
-
-/** Een sensor die de telefoon niet zelf wekt, meldt alleen stappen als de processor al wakker is. */
-private const val WAKKER_ZONDER_WAKEUP_MS = 10 * 60_000L
+/** Houd de processor kort wakker na een stap, zodat JavaScript de audio op tijd kan pauzeren of hervatten. */
+private const val WAKKER_NA_STAP_MS = 10_000L
 
 class StepTrackingService : Service(), SensorEventListener {
   private var sensorManager: SensorManager? = null
   private var stepSensor: Sensor? = null
   private var sessionId: String? = null
-  private var lastRawCount: Long? = null
   private var sequence = 0
   private var isRegistered = false
   private var isForeground = false
@@ -44,8 +40,7 @@ class StepTrackingService : Service(), SensorEventListener {
   override fun onCreate() {
     super.onCreate()
     sensorManager = getSystemService(Context.SENSOR_SERVICE) as? SensorManager
-    stepSensor = sensorManager?.getDefaultSensor(Sensor.TYPE_STEP_COUNTER, true)
-      ?: sensorManager?.getDefaultSensor(Sensor.TYPE_STEP_COUNTER)
+    stepSensor = sensorManager?.getDefaultSensor(Sensor.TYPE_STEP_DETECTOR, true)
   }
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -73,7 +68,6 @@ class StepTrackingService : Service(), SensorEventListener {
         if (sessionId != requestedSession) {
           unregisterSensor()
           sessionId = requestedSession
-          lastRawCount = null
           sequence = 0
         }
         if (!promoteToForeground()) {
@@ -160,18 +154,11 @@ class StepTrackingService : Service(), SensorEventListener {
 
   override fun onSensorChanged(event: SensorEvent) {
     val activeSession = sessionId ?: return
-    if (event.sensor.type != Sensor.TYPE_STEP_COUNTER || event.values.isEmpty()) return
+    if (event.sensor.type != Sensor.TYPE_STEP_DETECTOR) return
 
-    val rawCount = event.values[0].toLong()
-    val previousCount = lastRawCount
-    lastRawCount = rawCount
-    if (previousCount == null || rawCount <= previousCount) return
-
-    val delta = rawCount - previousCount
-    if (delta <= 0) return
     houdWakker()
     sequence += 1
-    sendStepEvent(activeSession, sequence, delta)
+    sendStepEvent(activeSession, sequence, 1)
   }
 
   override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
@@ -202,7 +189,7 @@ class StepTrackingService : Service(), SensorEventListener {
         ?.apply { setReferenceCounted(false) }
         ?.also { wakeLock = it }
       ?: return
-    lock.acquire(if (stepSensor?.isWakeUpSensor == true) WAKKER_NA_STAP_MS else WAKKER_ZONDER_WAKEUP_MS)
+    lock.acquire(WAKKER_NA_STAP_MS)
   }
 
   private fun laatSlapen() {
@@ -218,7 +205,6 @@ class StepTrackingService : Service(), SensorEventListener {
     unregisterSensor()
     laatSlapen()
     sessionId = null
-    lastRawCount = null
     if (isForeground) {
       stopForeground(STOP_FOREGROUND_REMOVE)
       isForeground = false
