@@ -69,6 +69,7 @@ class StepTrackingService : Service(), SensorEventListener {
           unregisterSensor()
           sessionId = requestedSession
           sequence = 0
+          updateNotification()
         }
         if (!promoteToForeground()) {
           emitError(requestedSession, "Android kon de stappenteller-melding niet starten.")
@@ -144,10 +145,11 @@ class StepTrackingService : Service(), SensorEventListener {
     return NotificationCompat.Builder(this, CHANNEL_ID)
       .setSmallIcon(android.R.drawable.ic_media_play)
       .setContentTitle("StoryWalk telt stappen")
-      .setContentText("De luisterloopsessie blijft actief.")
+      .setContentText(if (sequence == 0) "Wacht op de eerste stappen." else "$sequence stappen geteld.")
       .setCategory(NotificationCompat.CATEGORY_SERVICE)
       .setOngoing(true)
       .setSilent(true)
+      .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
       .setContentIntent(contentIntent)
       .build()
   }
@@ -159,9 +161,15 @@ class StepTrackingService : Service(), SensorEventListener {
     houdWakker()
     sequence += 1
     sendStepEvent(activeSession, sequence, 1)
+    updateNotification()
   }
 
   override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+
+  private fun updateNotification() {
+    if (!isForeground) return
+    getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, buildNotification())
+  }
 
   private fun sendStepEvent(activeSession: String, eventSequence: Int, delta: Long) {
     sendBroadcast(

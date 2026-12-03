@@ -1,5 +1,5 @@
 export const STEPS_TO_START = 3;
-export const STEP_IDLE_TIMEOUT_MS = 3_000;
+export const STEP_IDLE_TIMEOUT_MS = 5_000;
 
 /** De iPhone meldt stappen in groepjes om de paar seconden, dus daar wacht de app vanaf het begin langer. */
 export const IOS_STEP_IDLE_TIMEOUT_MS = 5_000;

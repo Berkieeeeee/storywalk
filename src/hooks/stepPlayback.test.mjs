@@ -29,10 +29,10 @@ test('requires three new steps before starting playback', () => {
   assert.deepEqual(phaseAfterSteps('waiting', 2, 1), { phase: 'playing', pendingSteps: 3 });
 });
 
-test('pauses Android after three seconds without steps and resumes on the next step', () => {
+test('pauses Android after five seconds without steps and resumes on the next step', () => {
   assert.equal(shouldAutoPause('playing', 10_000, 11_999), false);
-  assert.equal(shouldAutoPause('playing', 10_000, 12_999), false);
-  assert.equal(shouldAutoPause('playing', 10_000, 13_000), true);
+  assert.equal(shouldAutoPause('playing', 10_000, 14_999), false);
+  assert.equal(shouldAutoPause('playing', 10_000, 15_000), true);
   assert.deepEqual(phaseAfterSteps('autoPaused', 3, 1), { phase: 'playing', pendingSteps: 3 });
 });
 
@@ -40,16 +40,16 @@ test('waits five seconds on iPhone, which reports steps in batches every few sec
   const ios = stepIdleTimeoutMs('ios');
   assert.equal(shouldAutoPause('playing', 10_000, 14_999, ios), false);
   assert.equal(shouldAutoPause('playing', 10_000, 15_000, ios), true);
-  assert.equal(stepIdleTimeoutMs('android'), 3_000);
+  assert.equal(stepIdleTimeoutMs('android'), 5_000);
 });
 
-test('keeps Android step-detector timeout at three seconds regardless of earlier step gaps', () => {
+test('keeps Android step-detector timeout at five seconds regardless of earlier step gaps', () => {
   let gaps = [];
   for (const gap of [3_000, 2_800, 3_100]) gaps = rememberStepGap(gaps, gap);
   const timeout = stepIdleTimeoutMs('android', gaps);
-  assert.equal(timeout, 3_000);
-  assert.equal(shouldAutoPause('playing', 10_000, 12_999, timeout), false);
-  assert.equal(shouldAutoPause('playing', 10_000, 13_000, timeout), true);
+  assert.equal(timeout, 5_000);
+  assert.equal(shouldAutoPause('playing', 10_000, 14_999, timeout), false);
+  assert.equal(shouldAutoPause('playing', 10_000, 15_000, timeout), true);
 });
 
 test('learns iOS batch intervals but ignores long gaps caused by standing still', () => {

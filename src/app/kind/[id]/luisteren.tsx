@@ -1,4 +1,4 @@
-import { setAudioModeAsync, useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
+import { requestNotificationPermissionsAsync, setAudioModeAsync, useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
 import * as FileSystem from 'expo-file-system/legacy';
 import { Redirect, router, useIsFocused, useLocalSearchParams } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
@@ -46,6 +46,7 @@ export default function Luisterboek() {
   const [downloading, setDownloading] = useState(false);
   const [downloaded, setDownloaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notificationWarning, setNotificationWarning] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
   const player = useAudioPlayer(source?.uri ?? null, { updateInterval: 1000 });
   const status = useAudioPlayerStatus(player);
@@ -176,7 +177,7 @@ export default function Luisterboek() {
   }, []);
 
   useEffect(() => {
-    if (!status.isLoaded || !['playing', 'autoPaused', 'manualPaused'].includes(playbackPhase)) {
+    if (!status.isLoaded || !['waiting', 'playing', 'autoPaused', 'manualPaused'].includes(playbackPhase)) {
       player.clearLockScreenControls();
       return;
     }
@@ -350,8 +351,19 @@ export default function Luisterboek() {
     setPlaybackPosition(child.id, bookCode, second);
   }
 
-  const startLoop = () => {
+  const startLoop = async () => {
     if (!source || loading || error) return;
+    if (Platform.OS === 'android') {
+      try {
+        const permission = await requestNotificationPermissionsAsync();
+        setNotificationWarning(
+          permission.granted ? null : 'Sta meldingen toe om de stappenteller op het vergrendelscherm te zien.',
+        );
+      } catch (cause) {
+        console.error('Toestemming voor de stappentellermelding kon niet worden gevraagd.', cause);
+        setNotificationWarning('De stappentellermelding kon niet worden ingeschakeld.');
+      }
+    }
     pendingSteps.current = 0;
     lastStepAt.current = null;
     lastMovementAt.current = null;
@@ -373,10 +385,10 @@ export default function Luisterboek() {
     persistPosition();
   };
 
-  const togglePlayback = () => {
+  const togglePlayback = async () => {
     if (!source || loading || error) return;
     if (phaseAfterControlTap(playbackPhase) === 'waiting') {
-      startLoop();
+      await startLoop();
       return;
     }
     stopLoop();
@@ -528,7 +540,9 @@ export default function Luisterboek() {
               {stepsToday} stappen
             </T>
             <T size={13} color={plank.accent}>
-              {stepCounter.status === 'checking'
+              {notificationWarning
+                ? notificationWarning
+                : stepCounter.status === 'checking'
                 ? 'Stappenteller wordt gestart…'
                 : stepCounter.status === 'denied'
                   ? 'Sta fysieke activiteit toe om stapjes te tellen'
