@@ -7,6 +7,7 @@ import { AppState, Platform, Pressable, ScrollView, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { AudiobookCover } from '@/components/AudiobookCover';
 import { Glyph } from '@/components/Glyph';
+import { Image } from '@/components/NativeWindImage';
 import { PillButton, ProgressBar, RoundButton, T } from '@/components/plank';
 import { clock } from '@/data/tijd';
 import { getAudiobookDownload, getPlaybackPosition } from '@/db/audiobookStore';
@@ -25,6 +26,7 @@ import { plank } from '@/theme';
 
 const SKIP_SECONDS = 15;
 const SAVE_INTERVAL_SECONDS = 5;
+const bookshelfIcon = require('../../../../assets/icons/bookshelf-icon.png');
 
 export default function Luisterboek() {
   const { id, bookId } = useLocalSearchParams<{ id: string; bookId?: string }>();
@@ -467,9 +469,14 @@ export default function Luisterboek() {
             {playbackPhase === 'playing' ? (
               <Glyph name="book-open-22" size={38} />
             ) : playbackPhase === 'waiting' || playbackPhase === 'autoPaused' ? (
-              <Glyph name="pause-36" />
+              <Glyph name="book-closed-36" />
             ) : (
-              <Glyph name="play-24" size={36} />
+              <Image
+                source={bookshelfIcon}
+                style={{ width: 36, height: 36, tintColor: '#FFFFFF' }}
+                contentFit="contain"
+                accessible={false}
+              />
             )}
           </Pressable>
           <SkipButton label={`${SKIP_SECONDS} seconden vooruit`} icon="rotate-cw-30" onPress={() => skip(SKIP_SECONDS)} />

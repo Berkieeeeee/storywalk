@@ -50,7 +50,7 @@ export default function Avonturenpad() {
         </Pressable>
         <Footprints filled={feet} />
         <CircleButton
-          icon="speaker"
+          icon="reader"
           label="Voorlezen"
           onPress={() =>
             read(
