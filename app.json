@@ -71,7 +71,8 @@
           "enableBackgroundPlayback": true
         }
       ],
-      "./plugins/withStepCounter"
+      "./plugins/withStepCounter",
+      "./plugins/withWorkManagerR8Fix"
     ],
     "experiments": {
       "typedRoutes": true
