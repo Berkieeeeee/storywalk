@@ -3,7 +3,7 @@ import { avatars, AvatarKey } from '@/data/images';
 import { stories } from '@/data/stories';
 import type { StapRij } from '@/db/stappen';
 import { AccountError, OFFLINE } from './accounts';
-import type { Child, ChildSettings, State, StoryProgress } from './AppState';
+import type { Child, ChildSettings, Reward, State, StoryProgress } from './AppState';
 import { supabase } from './supabase';
 
 // Alles wat de app in Supabase leest en schrijft. De tabellen staan beschreven in
@@ -29,6 +29,18 @@ type VoortgangRij = {
   uitgeluisterd: boolean;
   sticker_op: string | null;
 };
+type RewardKindRij = { id: string; storywalk_account_id: number | null };
+type RewardRij = {
+  id: string;
+  name: string;
+  description: string | null;
+  reward_type: string;
+  model_asset_key: string | null;
+  sticker_asset_key: string | null;
+  points_cost: number;
+};
+type ChildRewardRij = { child_id: string; reward_id: string };
+type PointTransactionRij = { transaction_id: string; child_id: string; amount: number; reason: string };
 
 // Tabel, kolom of functie bestaat niet: het script in supabase/migrations is nog niet (helemaal) uitgevoerd.
 const NOT_SET_UP = ['42P01', '42703', '42883', 'PGRST202', 'PGRST204', 'PGRST205'];
@@ -36,8 +48,8 @@ const NOT_SET_UP = ['42P01', '42703', '42883', 'PGRST202', 'PGRST204', 'PGRST205
 function fail(error: { message: string; code?: string }, melding: string): never {
   console.warn(`[database] ${error.message}`);
   if (error.code && NOT_SET_UP.includes(error.code)) {
-    console.warn('[database] De database is nog niet ingericht. Voer supabase/migrations uit in de SQL Editor van Supabase (zie README, Database).');
-    throw new AccountError('De database van StoryWalk is nog niet ingericht. Voer eerst het script in supabase/migrations uit.');
+    console.warn('[database] Voer alle Supabase-migraties uit in de volgorde uit README, Database.');
+    throw new AccountError('De database is nog niet bijgewerkt. Voer de Supabase-migraties uit zoals beschreven in README, Database.');
   }
   const offline = /fetch|network|timeout/i.test(error.message);
   throw new AccountError(offline ? OFFLINE : melding);
@@ -83,10 +95,33 @@ async function perKind<T>(table: string, columns: string, kindIds: number[], ord
   }
 }
 
+async function perRewardChild<T>(table: string, columns: string, childIds: string[], order: string): Promise<T[]> {
+  if (childIds.length === 0) return [];
+  const rows: T[] = [];
+  for (let from = 0; ; from += PAGE) {
+    const { data, error } = await supabase
+      .from(table)
+      .select(columns)
+      .in('child_id', childIds)
+      .order('child_id')
+      .order(order)
+      .range(from, from + PAGE - 1);
+    if (error) fail(error, 'De beloningen konden niet worden geladen.');
+    rows.push(...((data ?? []) as T[]));
+    if (!data || data.length < PAGE) return rows;
+  }
+}
+
 function groupBy<T extends { kind_id: number }>(rows: T[]) {
   const map = new Map<number, T[]>();
   for (const r of rows) map.set(r.kind_id, [...(map.get(r.kind_id) ?? []), r]);
   return (kindId: number) => map.get(kindId) ?? [];
+}
+
+function groupByString<T extends { kind_id: string }>(rows: T[]) {
+  const map = new Map<string, T[]>();
+  for (const r of rows) map.set(r.kind_id, [...(map.get(r.kind_id) ?? []), r]);
+  return (childId: string) => map.get(childId) ?? [];
 }
 
 const isAvatar = (v: string | null): v is AvatarKey => !!v && v in avatars;
@@ -113,12 +148,39 @@ export async function loadRemote(authId: string): Promise<State> {
   const links = ((data ?? []) as unknown as Toezicht[]).filter((l) => l.kind);
   const ids = links.map((l) => l.kind_id);
 
-  const [stappen, luisteren, ontgrendeld, voortgang] = await Promise.all([
+  const [stappen, luisteren, ontgrendeld, voortgang, rewardChildrenRes, rewardsRes] = await Promise.all([
     perKind<DagRij>('stappen', 'kind_id, datum, aantal:aantal_stappen', ids, 'datum'),
     perKind<DagRij>('luistertijd', 'kind_id, datum, aantal:seconden', ids, 'datum'),
     perKind<OntgrendelingRij>('ontgrendeling', 'kind_id, boek_id', ids, 'ontgrendeld_op'),
     perKind<VoortgangRij>('voortgang', 'kind_id, boek_id, hoofdstuk, gespaarde_stappen, uitgeluisterd, sticker_op', ids, 'boek_id'),
+    ids.length
+      ? supabase.from('children').select('id, storywalk_account_id').in('storywalk_account_id', ids)
+      : Promise.resolve({ data: [], error: null }),
+    supabase
+      .from('rewards')
+      .select('id, name, description, reward_type, model_asset_key, sticker_asset_key, points_cost')
+      .order('created_at'),
   ]);
+  if (rewardChildrenRes.error) fail(rewardChildrenRes.error, 'De kindbeloningen konden niet worden geladen.');
+  if (rewardsRes.error) fail(rewardsRes.error, 'De beloningen konden niet worden geladen.');
+
+  const rewardChildren = (rewardChildrenRes.data ?? []) as RewardKindRij[];
+  const rewardChildByAccount = new Map(rewardChildren.flatMap((r) => (r.storywalk_account_id == null ? [] : [[r.storywalk_account_id, r.id] as const])));
+  const rewardChildIds = rewardChildren.map((r) => r.id);
+  const [childRewards, pointRows] = await Promise.all([
+    perRewardChild<ChildRewardRij>('child_rewards', 'child_id, reward_id', rewardChildIds, 'unlocked_at'),
+    perRewardChild<PointTransactionRij>(
+      'child_point_transactions',
+      'transaction_id, child_id, amount, reason',
+      rewardChildIds,
+      'created_at',
+    ),
+  ]);
+  const unlockedByChild = groupByString(childRewards.map((r) => ({ kind_id: r.child_id, reward_id: r.reward_id })));
+  const pointsByChild = groupByString(pointRows.map((r) => ({
+    kind_id: r.child_id,
+    transaction: { id: r.transaction_id, amount: r.amount, reason: r.reason },
+  })));
   const stappenVan = groupBy(stappen);
   const luisterenVan = groupBy(luisteren);
   const ontgrendeldVan = groupBy(ontgrendeld);
@@ -126,6 +188,8 @@ export async function loadRemote(authId: string): Promise<State> {
 
   const children = links.map((l): Child => {
     const kind = l.kind!;
+    const rewardChildId = rewardChildByAccount.get(l.kind_id) ?? null;
+    const pointTransactions = pointsByChild(rewardChildId ?? '').map((r) => r.transaction);
     const days = Object.fromEntries(stappenVan(l.kind_id).map((r) => [r.datum, r.aantal]));
     const progress: Record<string, StoryProgress> = {};
     const stickers: { code: string; op: string }[] = [];
@@ -137,10 +201,14 @@ export async function loadRemote(authId: string): Promise<State> {
     }
     return {
       id: String(l.kind_id),
+      rewardChildId,
       name: kind.naam,
       avatar: isAvatar(kind.figuurtje) ? kind.figuurtje : 'pip',
       settings: { dailyGoal: l.dagdoel, balanceTasks: l.balansopdrachten, fastTasks: l.snelle_opdrachten },
       totalSteps: Object.values(days).reduce((sum, n) => sum + n, 0),
+      pointTransactions,
+      points: pointTransactions.reduce((sum, transaction) => sum + transaction.amount, 0),
+      unlockedRewards: [...new Set(unlockedByChild(rewardChildId ?? '').map((r) => r.reward_id))],
       days,
       listened: Object.fromEntries(luisterenVan(l.kind_id).map((r) => [r.datum, r.aantal])),
       seenUnlocks: ontgrendeldVan(l.kind_id).flatMap((r) => b.code.get(r.boek_id) ?? []),
@@ -150,7 +218,16 @@ export async function loadRemote(authId: string): Promise<State> {
     };
   });
 
-  return { parentName: ouder.naam, children };
+  const rewards = ((rewardsRes.data ?? []) as RewardRij[]).map((r): Reward => ({
+    id: r.id,
+    name: r.name,
+    description: r.description,
+    rewardType: r.reward_type,
+    modelAssetKey: r.model_asset_key,
+    stickerAssetKey: r.sticker_asset_key,
+    pointsCost: r.points_cost,
+  }));
+  return { parentName: ouder.naam, children, rewards };
 }
 
 const sameSettings = (a: ChildSettings, b: ChildSettings) =>
@@ -185,6 +262,12 @@ export async function pushChanges(prev: State, next: State): Promise<void> {
           .update({ naam: c.name, figuurtje: c.avatar, actief_boek_id: b.boekId.get(c.activeStoryId) ?? null })
           .eq('account_id', kind_id),
       );
+      writes.push(
+        supabase
+          .from('children')
+          .update({ name: c.name, avatar: c.avatar })
+          .eq('storywalk_account_id', kind_id),
+      );
     }
 
     if (!sameSettings(old.settings, c.settings)) {
@@ -194,6 +277,36 @@ export async function pushChanges(prev: State, next: State): Promise<void> {
           .update({ dagdoel: c.settings.dailyGoal, balansopdrachten: c.settings.balanceTasks, snelle_opdrachten: c.settings.fastTasks })
           .eq('kind_id', kind_id),
       );
+      writes.push(
+        supabase
+          .from('children')
+          .update({
+            daily_goal: c.settings.dailyGoal,
+            balance_tasks: c.settings.balanceTasks,
+            fast_tasks: c.settings.fastTasks,
+          })
+          .eq('storywalk_account_id', kind_id),
+      );
+    }
+
+    const rewardChildId = c.rewardChildId;
+    if (rewardChildId) {
+      const oldTransactions = new Set(old.pointTransactions.map((transaction) => transaction.id));
+      const newTransactions = c.pointTransactions
+        .filter((transaction) => !oldTransactions.has(transaction.id))
+        .map((transaction) => ({
+          transaction_id: transaction.id,
+          child_id: rewardChildId,
+          amount: transaction.amount,
+          reason: transaction.reason,
+        }));
+      if (newTransactions.length) {
+        writes.push(
+          supabase
+            .from('child_point_transactions')
+            .upsert(newTransactions, { onConflict: 'transaction_id', ignoreDuplicates: true }),
+        );
+      }
     }
 
     const luisteren = changedKeys(old.listened, c.listened).map((datum) => ({ kind_id, datum, seconden: c.listened[datum] }));
@@ -260,15 +373,51 @@ export async function audiobestandUrl(boek: string, nummer: number): Promise<{ u
   return data;
 }
 
-/** Maakt een kind aan bij de ingelogde ouder en geeft het id terug. */
-export async function createChild(name: string, avatar: AvatarKey): Promise<string> {
+/** Maakt een kind aan in beide profieltabelen en geeft de bijbehorende ids terug. */
+export async function createChild(name: string, avatar: AvatarKey): Promise<{ id: string; rewardChildId: string }> {
   const { data, error } = await supabase.rpc('voeg_kind_toe', { p_naam: name, p_figuurtje: avatar });
   if (error) fail(error, `${name} kon niet worden toegevoegd. Probeer het opnieuw.`);
-  return String(data);
+  const id = String(data);
+  const rewardChild = await supabase
+    .from('children')
+    .select('id')
+    .eq('storywalk_account_id', Number(id))
+    .single();
+  if (rewardChild.error) fail(rewardChild.error, `${name} is gemaakt, maar het beloningsprofiel kon niet worden geladen.`);
+  if (typeof rewardChild.data.id !== 'string') throw new AccountError('Het beloningsprofiel heeft geen geldig id.');
+  return { id, rewardChildId: rewardChild.data.id };
 }
 
 /** Verwijdert een kind met al zijn stapjes, luistertijd, voortgang en stickers. */
 export async function deleteChild(id: string) {
   const { error } = await supabase.rpc('verwijder_kind', { p_kind_id: Number(id) });
   if (error) fail(error, 'Het kind kon niet worden verwijderd. Probeer het opnieuw.');
+}
+
+export async function purchaseReward(
+  childId: string,
+  rewardId: string,
+): Promise<{ purchased: boolean; alreadyUnlocked: boolean; pointsBalance: number }> {
+  const { data, error } = await supabase.rpc('purchase_storywalk_reward', {
+    p_child_id: childId,
+    p_reward_id: rewardId,
+  });
+  if (error) fail(error, 'De beloning kon niet worden ontgrendeld.');
+  if (
+    !data ||
+    typeof data !== 'object' ||
+    !('purchased' in data) ||
+    !('already_unlocked' in data) ||
+    !('points_balance' in data) ||
+    typeof data.purchased !== 'boolean' ||
+    typeof data.already_unlocked !== 'boolean' ||
+    typeof data.points_balance !== 'number'
+  ) {
+    throw new AccountError('De database gaf geen geldige reactie op de aankoop.');
+  }
+  return {
+    purchased: data.purchased,
+    alreadyUnlocked: data.already_unlocked,
+    pointsBalance: data.points_balance,
+  };
 }

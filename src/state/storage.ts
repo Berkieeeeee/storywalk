@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
-import type { State } from './AppState';
+import type { Child, State } from './AppState';
 
 const pinKey = (accountId: string) => `storywalk.pin.${accountId}`;
 const pinLockKey = (accountId: string) => `storywalk:pinlock:${accountId}`;
@@ -14,9 +14,29 @@ const cacheKey = (accountId: string) => `storywalk:cache:${accountId}`;
  */
 export type Cache = { state: State; remote: State };
 
+function upgradeState(state: State): State {
+  const legacy = state as State & { rewards?: State['rewards'] };
+  return {
+    ...legacy,
+    rewards: legacy.rewards ?? [],
+    children: (legacy.children ?? []).map((child) => {
+      const old = child as Child & { coins?: number; ownedTreasures?: string[] };
+      return {
+        ...old,
+        rewardChildId: old.rewardChildId ?? null,
+        points: old.points ?? 0,
+        pointTransactions: old.pointTransactions ?? [],
+        unlockedRewards: old.unlockedRewards ?? old.ownedTreasures ?? [],
+      };
+    }),
+  };
+}
+
 export async function loadCache(accountId: string): Promise<Cache | null> {
   const raw = await AsyncStorage.getItem(cacheKey(accountId));
-  return raw ? (JSON.parse(raw) as Cache) : null;
+  if (!raw) return null;
+  const cache = JSON.parse(raw) as Cache;
+  return { state: upgradeState(cache.state), remote: upgradeState(cache.remote) };
 }
 
 export async function saveCache(accountId: string, cache: Cache) {

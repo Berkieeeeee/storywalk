@@ -1,30 +1,45 @@
 import { Canvas, useFrame, useLoader, useThree } from '@react-three/fiber/native';
 import { useAssets } from 'expo-asset';
 import React, { Suspense, useMemo, useRef, useState } from 'react';
-import { PanResponder, Pressable, ScrollView, View } from 'react-native';
+import { Alert, PanResponder, Pressable, ScrollView, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { Image } from '@/components/NativeWindImage';
 import { T } from '@/components/plank';
-import { modelFiles } from '@/data/images';
+import { images, modelFiles } from '@/data/images';
+import type { Reward } from '@/state/AppState';
+import { useApp } from '@/state/AppState';
+import { useChildId } from '@/state/ChildId';
 import { plank } from '@/theme';
 
-const foxModelAsset = modelFiles.vos;
 const foxPreview = require('../../../../../assets/images/pip.jpg');
+
+const isModelAssetKey = (key: string): key is keyof typeof modelFiles => key in modelFiles;
+const isImageAssetKey = (key: string): key is keyof typeof images => key in images;
 
 type ModelCard = {
   id: string;
   title: string;
-  isPlaceholder: boolean;
-  modelAsset: number;
+  description: string | null;
+  pointsCost: number;
+  modelAsset?: number;
   preview: number;
 };
 
-const models: ModelCard[] = [
-  { id: 'pip', title: 'Pip', isPlaceholder: false, modelAsset: foxModelAsset, preview: foxPreview },
-  { id: 'schat-2', title: 'Schat 2', isPlaceholder: true, modelAsset: foxModelAsset, preview: foxPreview },
-  { id: 'schat-3', title: 'Schat 3', isPlaceholder: true, modelAsset: foxModelAsset, preview: foxPreview },
-];
+function cardForReward(reward: Reward): ModelCard {
+  const modelKey = reward.modelAssetKey;
+  const stickerKey = reward.stickerAssetKey;
+  const modelAsset = modelKey && isModelAssetKey(modelKey) ? modelFiles[modelKey] : undefined;
+  const preview = stickerKey && isImageAssetKey(stickerKey) ? images[stickerKey] : foxPreview;
+  return {
+    id: reward.id,
+    title: reward.name,
+    description: reward.description,
+    pointsCost: reward.pointsCost,
+    modelAsset,
+    preview,
+  };
+}
 
 type Orbit = {
   azimuth: number;
@@ -57,7 +72,7 @@ function FoxModel({ uri }: { uri: string }) {
 }
 
 function ModelViewer({ model, onBack }: { model: ModelCard; onBack: () => void }) {
-  const [assets, error] = useAssets([model.modelAsset]);
+  const [assets, error] = useAssets(model.modelAsset === undefined ? [] : [model.modelAsset]);
   const modelUri = assets?.[0]?.localUri ?? assets?.[0]?.uri;
   const orbit = useRef<Orbit>({ azimuth: 0, polar: Math.PI / 2 });
   const dragStart = useRef<Orbit>({ azimuth: 0, polar: Math.PI / 2 });
@@ -85,12 +100,12 @@ function ModelViewer({ model, onBack }: { model: ModelCard; onBack: () => void }
       <View className="flex-1 px-6 pt-3 pb-5">
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="Terug naar de schatten"
+          accessibilityLabel="Terug naar de beloningen"
           onPress={onBack}
           className="self-start rounded-full bg-plank-cardSoft px-4 py-2"
         >
           <T size={14} weight="extra" color={plank.title}>
-            Terug naar schatten
+            Terug naar beloningen
           </T>
         </Pressable>
 
@@ -98,18 +113,20 @@ function ModelViewer({ model, onBack }: { model: ModelCard; onBack: () => void }
           <T size={28} weight="extra" color={plank.title}>
             {model.title}
           </T>
-          <T size={15} color={plank.textSoft}>
-            Sleep over het model om eromheen te kijken.
-          </T>
-          {model.isPlaceholder && (
-            <T size={13} color={plank.accent}>
-              Voorbeeld: Pip wordt tijdelijk voor dit model gebruikt.
+          {model.description ? <T size={15} color={plank.textSoft}>{model.description}</T> : null}
+          {model.modelAsset !== undefined && (
+            <T size={15} color={plank.textSoft}>
+              Sleep over het model om eromheen te kijken.
             </T>
           )}
         </View>
 
         <View {...panResponder.panHandlers} className="mt-5 flex-1 overflow-hidden rounded-[32px] bg-plank-cardSoft">
-          {error ? (
+          {model.modelAsset === undefined ? (
+            <View className="flex-1 items-center justify-center p-8">
+              <Image source={model.preview} className="h-64 w-64 rounded-[32px]" contentFit="contain" />
+            </View>
+          ) : error ? (
             <View className="flex-1 items-center justify-center p-6">
               <T size={16} color={plank.title} center>
                 Het model kon niet worden geladen: {error.message}
@@ -138,41 +155,92 @@ function ModelViewer({ model, onBack }: { model: ModelCard; onBack: () => void }
   );
 }
 
-function ModelGallery({ onSelect }: { onSelect: (model: ModelCard) => void }) {
+function ModelGallery({
+  rewards,
+  points,
+  unlockedRewards,
+  canPurchase,
+  busyReward,
+  onSelect,
+  onBuy,
+}: {
+  rewards: ModelCard[];
+  points: number;
+  unlockedRewards: string[];
+  canPurchase: boolean;
+  busyReward: string | null;
+  onSelect: (model: ModelCard) => void;
+  onBuy: (model: ModelCard) => void;
+}) {
   return (
     <SafeAreaView edges={['top']} className="flex-1 bg-plank-paper">
       <View className="flex-1 px-6 pt-3">
         <View className="gap-1">
           <T size={28} weight="extra" color={plank.title}>
-            Jouw schatten
+            Beloningen
           </T>
           <T size={15} color={plank.textSoft}>
-            Tik op een model om het van dichtbij te bekijken.
+            Je hebt {points} {points === 1 ? 'punt' : 'punten'}. Verdien 5 punten als je je dagdoel haalt.
           </T>
+          {!canPurchase && (
+            <T size={13} color={plank.accent}>
+              Het beloningsprofiel van dit kind moet eerst aan het account gekoppeld worden.
+            </T>
+          )}
         </View>
 
         <ScrollView className="mt-5" contentContainerClassName="gap-3 pb-6">
-          <View className="flex-row flex-wrap justify-between gap-y-3">
-            {models.map((model) => (
-              <Pressable
-                key={model.id}
-                accessibilityRole="button"
-                accessibilityLabel={`Bekijk ${model.title} in 3D`}
-                onPress={() => onSelect(model)}
-                className="w-[48%] overflow-hidden rounded-[24px] bg-plank-card p-3 active:opacity-80"
-              >
-                <Image source={model.preview} className="h-36 w-full rounded-[16px]" contentFit="cover" />
-                <View className="mt-3 gap-1">
-                  <T size={17} weight="extra" color={plank.title}>
-                    {model.title}
-                  </T>
-                  <T size={12} color={plank.textSoft}>
-                    {model.isPlaceholder ? 'Voorbeeldmodel' : '3D-model'}
-                  </T>
-                </View>
-              </Pressable>
-            ))}
-          </View>
+          {rewards.length === 0 ? (
+            <T size={15} color={plank.textSoft}>
+              Er zijn nog geen beloningen beschikbaar.
+            </T>
+          ) : (
+            <View className="flex-row flex-wrap justify-between gap-y-3">
+              {rewards.map((model) => {
+                const owned = unlockedRewards.includes(model.id);
+                const affordable = points >= model.pointsCost;
+                return (
+                  <View key={model.id} className="w-[48%] overflow-hidden rounded-[24px] bg-plank-card p-3">
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={`Bekijk ${model.title}`}
+                      onPress={() => onSelect(model)}
+                      className="active:opacity-80"
+                    >
+                      <Image source={model.preview} className="h-36 w-full rounded-[16px]" contentFit="cover" />
+                      <View className="mt-3 gap-1">
+                        <T size={17} weight="extra" color={plank.title}>
+                          {model.title}
+                        </T>
+                        <T size={12} color={plank.textSoft}>
+                          {model.description ?? 'Tik om de beloning te bekijken.'}
+                        </T>
+                      </View>
+                    </Pressable>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={owned ? `${model.title} is al ontgrendeld` : `Ontgrendel ${model.title} voor ${model.pointsCost} punten`}
+                      disabled={owned || !affordable || !canPurchase || busyReward !== null}
+                      onPress={() => onBuy(model)}
+                      className={`mt-3 items-center rounded-full px-2 py-2.5 ${owned ? 'bg-plank-cardSoft' : 'bg-plank-accent'} disabled:opacity-50`}
+                    >
+                      <T size={13} weight="extra" color={owned ? plank.textSoft : plank.card}>
+                        {owned
+                          ? 'Ontgrendeld'
+                          : !canPurchase
+                            ? 'Nog niet beschikbaar'
+                            : busyReward === model.id
+                            ? 'Bezig…'
+                            : affordable
+                              ? `Ontgrendel · ${model.pointsCost} punten`
+                              : `Nog ${model.pointsCost - points} punten`}
+                      </T>
+                    </Pressable>
+                  </View>
+                );
+              })}
+            </View>
+          )}
         </ScrollView>
       </View>
     </SafeAreaView>
@@ -180,11 +248,42 @@ function ModelGallery({ onSelect }: { onSelect: (model: ModelCard) => void }) {
 }
 
 export default function Schatten() {
+  const childId = useChildId();
+  const { getChild, state, buyReward } = useApp();
+  const child = getChild(childId);
   const [selectedModel, setSelectedModel] = useState<ModelCard | null>(null);
+  const [busyReward, setBusyReward] = useState<string | null>(null);
 
   if (selectedModel) {
     return <ModelViewer model={selectedModel} onBack={() => setSelectedModel(null)} />;
   }
 
-  return <ModelGallery onSelect={setSelectedModel} />;
+  if (!child) return null;
+
+  const models = state.rewards.map(cardForReward);
+  const buy = async (model: ModelCard) => {
+    setBusyReward(model.id);
+    try {
+      const purchased = await buyReward(child.id, model.id);
+      if (!purchased) {
+        Alert.alert('Niet genoeg punten', 'Haal je dagdoel om punten te verdienen of kies een beloning die minder punten kost.');
+      }
+    } catch (error) {
+      Alert.alert('Beloning niet ontgrendeld', error instanceof Error ? error.message : 'Probeer het opnieuw wanneer je verbinding hebt.');
+    } finally {
+      setBusyReward(null);
+    }
+  };
+
+  return (
+    <ModelGallery
+      rewards={models}
+      points={child.points}
+      unlockedRewards={child.unlockedRewards}
+      canPurchase={!!child.rewardChildId}
+      busyReward={busyReward}
+      onSelect={setSelectedModel}
+      onBuy={(model) => void buy(model)}
+    />
+  );
 }

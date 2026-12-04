@@ -4,8 +4,8 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import { AppState as RNAppState } from 'react-native';
 import type { AvatarKey } from '@/data/images';
 import { stories, Story } from '@/data/stories';
-import { Account, checkPassword, createAccount, currentAccount, onSignedOut, removeAccount, signIn, signOut } from './accounts';
-import { createChild, deleteChild } from './database';
+import { Account, AccountError, checkPassword, createAccount, currentAccount, OFFLINE, onSignedOut, removeAccount, signIn, signOut } from './accounts';
+import { createChild, deleteChild, purchaseReward } from './database';
 import { clearCache, deletePin, getPin, loadCache, loadPinLock, NO_PIN_LOCK, PinLock, savePinLock, setPin } from './storage';
 import { Sync } from './sync';
 
@@ -25,10 +25,14 @@ export type StoryProgress = {
 
 export type Child = {
   id: string;
+  rewardChildId: string | null;
   name: string;
   avatar: AvatarKey;
   settings: ChildSettings;
   totalSteps: number;
+  points: number;
+  pointTransactions: PointTransaction[];
+  unlockedRewards: string[];
   /** Stapjes per dag, sleutel is YYYY-MM-DD. */
   days: Record<string, number>;
   /** Seconden voorgelezen per dag, sleutel is YYYY-MM-DD. */
@@ -38,19 +42,34 @@ export type Child = {
   activeStoryId: string;
   progress: Record<string, StoryProgress>;
   stickers: string[];
-  ownedStickers: string[];
-  coins: number;
-  ownedTreasures: string[];
+};
+
+export type PointTransaction = {
+  id: string;
+  amount: number;
+  reason: string;
+};
+
+export type Reward = {
+  id: string;
+  name: string;
+  description: string | null;
+  rewardType: string;
+  modelAssetKey: string | null;
+  stickerAssetKey: string | null;
+  pointsCost: number;
 };
 
 export type State = {
   parentName: string | null;
   children: Child[];
+  rewards: Reward[];
 };
 
-const emptyState: State = { parentName: null, children: [] };
+const emptyState: State = { parentName: null, children: [], rewards: [] };
 
 export const defaultSettings: ChildSettings = { dailyGoal: 500, balanceTasks: true, fastTasks: false };
+const DAILY_GOAL_POINTS = 5;
 
 export function todayKey(date = new Date()) {
   const y = date.getFullYear();
@@ -132,6 +151,7 @@ type Ctx = {
   updateProfile: (id: string, patch: { name?: string; avatar?: AvatarKey }) => void;
   updateSettings: (id: string, patch: Partial<ChildSettings>) => void;
   addSteps: (id: string, steps: number) => void;
+  buyReward: (id: string, rewardId: string) => Promise<boolean>;
   addListened: (id: string, seconds: number) => void;
   markUnlockSeen: (id: string, storyId: string) => void;
   setActiveStory: (id: string, storyId: string) => void;
@@ -140,10 +160,6 @@ type Ctx = {
   /** Of dit de pincode is. Telt foute pogingen; tijdens de wachttijd is het antwoord altijd nee. */
   verifyPin: (pin: string) => Promise<boolean>;
   changePin: (pin: string) => Promise<void>;
-  /**  gamify onderdelen: */
-  addCoins: (id: string, amount: number, reason: string) => void;
-  buyTreasure: (id: string, treasureId: string, price: number) => boolean;
-  addSticker: (id: string, stickerId: string) => void;
 };
 
 const AppContext = createContext<Ctx | null>(null);
@@ -151,20 +167,34 @@ const AppContext = createContext<Ctx | null>(null);
 function makeChild(id: string, name: string, avatar: AvatarKey): Child {
   return {
     id,
+    rewardChildId: null,
     name,
     avatar,
     settings: { ...defaultSettings },
     totalSteps: 0,
-    coins: 0,
+    points: 0,
+    pointTransactions: [],
+    unlockedRewards: [],
     days: {},
     listened: {},
     seenUnlocks: stories.filter((s) => s.unlockAt === 0).map((s) => s.id),
     activeStoryId: stories[0].id,
     progress: {},
     stickers: [],
-    ownedStickers: [],
-    ownedTreasures: [],
   };
+}
+
+function addDailyGoalPoints(child: Child, date: string): Child {
+  const transactionId = `daily-goal:${child.id}:${date}`;
+  if (
+    !child.rewardChildId ||
+    (child.days[date] ?? 0) < child.settings.dailyGoal ||
+    child.pointTransactions.some((t) => t.id === transactionId)
+  ) {
+    return child;
+  }
+  const pointTransactions = [...child.pointTransactions, { id: transactionId, amount: DAILY_GOAL_POINTS, reason: 'dagdoel' }];
+  return { ...child, pointTransactions, points: child.points + DAILY_GOAL_POINTS };
 }
 
 /** Zo lang mag de app tijdens een systeemvenster weg zijn zonder dat de ouderomgeving op slot gaat. */
@@ -202,7 +232,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       getPin(acc.id).catch(() => null),
       loadPinLock(acc.id).catch(() => NO_PIN_LOCK),
     ]);
-    const empty: State = { parentName: acc.parentName || null, children: [] };
+    const empty: State = { parentName: acc.parentName || null, children: [], rewards: [] };
     const s = new Sync(acc.id, cache ?? { state: empty, remote: empty }, db);
     await s.loadSteps().catch((e: unknown) => console.warn('[stappen]', e));
     let shown = s.state;
@@ -297,13 +327,27 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   }, [account, state]);
 
   const updateChild = useCallback((id: string, fn: (c: Child) => Child) => {
-    setState((s) => ({ ...s, children: s.children.map((c) => (c.id === id ? fn(c) : c)) }));
+    setState((s) => {
+      const current = s.children.find((c) => c.id === id);
+      if (!current) return s;
+      const updated = fn(current);
+      return updated === current ? s : { ...s, children: s.children.map((c) => (c.id === id ? updated : c)) };
+    });
   }, []);
 
+  useEffect(() => {
+    const date = todayKey();
+    for (const child of state.children) {
+      if (child.rewardChildId && (child.days[date] ?? 0) >= child.settings.dailyGoal) {
+        updateChild(child.id, (current) => addDailyGoalPoints(current, date));
+      }
+    }
+  }, [state.children, updateChild]);
+
   const addChild = useCallback(async (name: string, avatar: AvatarKey) => {
-    const id = await createChild(name, avatar);
-    const child = makeChild(id, name, avatar);
-    // In de database staat nu alleen de naam en het figuurtje; de rest gaat met de volgende synchronisatie mee.
+    const created = await createChild(name, avatar);
+    const child = { ...makeChild(created.id, name, avatar), rewardChildId: created.rewardChildId };
+    // Het kindprofiel en de UUID-koppeling zijn al door voeg_kind_toe aangemaakt.
     sync.current?.addedChild({ ...child, activeStoryId: '', seenUnlocks: [] });
     setState((s) => ({ ...s, children: [...s.children, child] }));
   }, []);
@@ -380,7 +424,8 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
 
       updateProfile: (id, patch) => updateChild(id, (c) => ({ ...c, ...patch })),
 
-      updateSettings: (id, patch) => updateChild(id, (c) => ({ ...c, settings: { ...c.settings, ...patch } })),
+      updateSettings: (id, patch) =>
+        updateChild(id, (c) => addDailyGoalPoints({ ...c, settings: { ...c.settings, ...patch } }, todayKey())),
 
       addSteps: (id, steps) => {
         if (steps <= 0) return;
@@ -389,45 +434,39 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         sync.current?.addSteps(id, key, steps);
         updateChild(id, (c) => {
           const p = progressFor(c, c.activeStoryId);
-          return {
+          return addDailyGoalPoints({
             ...c,
             totalSteps: c.totalSteps + steps,
             days: { ...c.days, [key]: (c.days[key] ?? 0) + steps },
             progress: p.done ? c.progress : { ...c.progress, [c.activeStoryId]: { ...p, bank: p.bank + steps } },
-          };
+          }, key);
         });
       },
 
-      addCoins: (id, amount, reason) => {
-        if (amount <= 0) return;
-
-        updateChild(id, (c) => ({
-          ...c,
-          coins: c.coins + amount,
-        }));
-      },
-
-      buyTreasure: (id, treasureId, price) => {
+      buyReward: async (id, rewardId) => {
         const child = state.children.find((c) => c.id === id);
-        if (!child || child.coins < price) return false;
-        if (child.ownedTreasures.includes(treasureId)) return false;
+        const reward = state.rewards.find((r) => r.id === rewardId);
+        if (!child?.rewardChildId || !reward || child.unlockedRewards.includes(rewardId)) return false;
 
-        updateChild(id, (c) => ({
-          ...c,
-          coins: c.coins - price,
-          ownedTreasures: [...c.ownedTreasures, treasureId],
-        }));
-
+        if (sync.current && !(await sync.current.flush())) throw new AccountError(OFFLINE);
+        const result = await purchaseReward(child.rewardChildId, reward.id);
+        if (!result.purchased && !result.alreadyUnlocked) return false;
+        const transactionId = `reward:${child.rewardChildId}:${reward.id}`;
+        updateChild(id, (c) => {
+          if (c.unlockedRewards.includes(reward.id)) {
+            return { ...c, points: result.pointsBalance };
+          }
+          const pointTransactions = !result.purchased || reward.pointsCost === 0 || c.pointTransactions.some((t) => t.id === transactionId)
+            ? c.pointTransactions
+            : [...c.pointTransactions, { id: transactionId, amount: -reward.pointsCost, reason: 'beloning' }];
+          return {
+            ...c,
+            points: result.pointsBalance,
+            pointTransactions,
+            unlockedRewards: [...c.unlockedRewards, reward.id],
+          };
+        });
         return true;
-      },
-
-      addSticker: (id, stickerId) => {
-        updateChild(id, (c) => ({
-          ...c,
-          ownedStickers: c.ownedStickers.includes(stickerId)
-          ? c.ownedStickers
-          : [...c.ownedStickers, stickerId],
-        }));
       },
 
       addListened: (id, seconds) => {

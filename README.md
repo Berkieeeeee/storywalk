@@ -67,8 +67,9 @@ De derde groep wordt niet met de hand bijgehouden: elk scherm dat niet in de eer
 De app gebruikt [Supabase](https://supabase.com). Eenmalig instellen:
 
 1. Zet in `.env` de project-URL en de **publishable key** (Supabase → Project Settings → API Keys). Gebruik nooit de secret key in de app. `.env` staat niet in git; deel de waarden zelf met je team.
-2. Open in Supabase de SQL Editor, plak `supabase/migrations/20261113120000_koppeling_app.sql` en klik Run. Het script houdt de bestaande tabellen en gegevens, voegt toe wat ontbreekt en zet de beveiliging (Row Level Security) aan (zie Beveiliging). Wie zich al had geregistreerd, krijgt alsnog een ouderaccount. Nog een keer draaien kan geen kwaad, en is nodig als het script is aangepast. Zonder dit script kan niemand inloggen; de app meldt dan 'De database van StoryWalk is nog niet ingericht'.
-3. Start Expo opnieuw (`npx expo start -c`), zodat de waarden uit `.env` worden ingelezen.
+2. Open in Supabase de SQL Editor, plak `supabase/migrations/20261113120000_koppeling_app.sql` en klik Run. Het script houdt de bestaande tabellen en gegevens, voegt toe wat ontbreekt en zet de beveiliging (Row Level Security) aan (zie Beveiliging). Wie zich al had geregistreerd, krijgt alsnog een ouderaccount.
+3. Voer daarna ook `supabase/migrations/20261203120000_punten_en_beloningen.sql` uit. Dit verbindt nieuw aangemaakte StoryWalk-kindprofielen met `children`, voegt de puntentransacties en de veilige aankoopfunctie toe en maakt `rewards.points_cost` verplicht. Oude profielen in `account` en bestaande UUID-profielen in `children` worden niet automatisch op naam gekoppeld. Koppel bestaande profielen eenmalig met hun echte ID’s voordat ze punten kunnen verdienen of beloningen kunnen kopen.
+4. Start Expo opnieuw (`npx expo start -c`), zodat de waarden uit `.env` worden ingelezen.
 
 | Tabel | Wat erin staat |
 | --- | --- |
@@ -79,6 +80,28 @@ De app gebruikt [Supabase](https://supabase.com). Eenmalig instellen:
 | `audioboek` | welke verhalen er zijn; `code` is de code uit `src/db/audioboeken.ts`. De verhalen zelf staan in de database op de telefoon (zie Audioboeken) |
 | `ontgrendeling` | verhalen waarvoor het kind 'Hoera, een nieuw verhaal!' heeft gezien |
 | `voortgang` | per kind en verhaal het hoofdstuk, de gespaarde stapjes en wanneer de sticker is verdiend |
+| `parents` | UUID-profiel van de ouder; `auth_user_id` koppelt dit aan het bestaande ouderaccount |
+| `children` | UUID-profiel voor beloningen; `storywalk_account_id` koppelt dit aan `account.account_id` |
+| `rewards` | catalogus van beloningen en de prijs in punten |
+| `child_rewards` | beloningen die een kind met punten heeft ontgrendeld |
+| `child_point_transactions` | punten die zijn verdiend met een dagdoel of uitgegeven aan een beloning |
+
+**Bestaande kindprofielen koppelen.** De app gebruikte al `account.account_id` (integer), terwijl `child_rewards.child_id` naar `children.id` (UUID) verwijst. De nieuwe migratie voegt daarom `children.storywalk_account_id` en `parents.auth_user_id` toe. Nieuwe profielen worden meteen gekoppeld. Voor profielen die al in beide modellen bestaan, controleer je de rijen en koppel je ze eenmalig met hun ID’s:
+
+```sql
+select account_id, naam, auth_id from public.account where rol = 'ouder' order by naam;
+select ouder_id, kind_id from public.ouderlijk_toezicht order by ouder_id, kind_id;
+select id, name, auth_user_id from public.parents order by name;
+select id, parent_id, name, avatar, storywalk_account_id from public.children order by name;
+
+-- Voer alleen uit nadat je de overeenkomende ouder- en kindrijen zelf hebt gecontroleerd.
+update public.parents set auth_user_id = '<auth_id van de ouder>' where id = '<parents.id>';
+update public.children set storywalk_account_id = <account_id van het kind> where id = '<children.id>';
+```
+
+Laat de koppeling leeg als je niet zeker weet welke profielen bij elkaar horen. Een niet-gekoppeld profiel kan de beloningen niet gebruiken, de app raadt geen koppeling op basis van alleen een naam.
+
+De migratie zet bestaande `rewards.points_cost`-waarden op `0` als die nog leeg zijn. Zulke beloningen zijn gratis totdat in Supabase per beloning een prijs invult is. Het dagdoel levert 5 punten op, maximaal één keer per kind per lokale kalenderdag.
 
 Een ouder ziet en wijzigt alleen het eigen account en de gegevens van de eigen kinderen; zonder login is alleen de lijst met audioboeken te zien. Een ouderaccount wordt bij het registreren door de database zelf aangemaakt. Kinderen toevoegen en verwijderen, en een account verwijderen, gaat via de functies `voeg_kind_toe`, `verwijder_kind` en `verwijder_mijn_account`.
 
@@ -111,10 +134,11 @@ De schermen gebruiken NativeWind 4 met Tailwind CSS 3. Gebruik `className`-utili
 | --- | --- |
 | Accountsysteem | `src/app/registreren.tsx` en `src/app/inloggen.tsx`: ouder registreert met naam, e-mailadres en wachtwoord, maakt daarna een eerste kindprofiel (`src/app/eerste-kind.tsx`) en kiest een pincode (`src/app/pincode.tsx`), en logt daarna in en uit. Accounts lopen via Supabase Auth (`src/state/accounts.ts`, zie Database) |
 | Ouderlijk toezicht | 'Voor ouders' en de pincode openen de ouderomgeving (`src/app/ouder/(tabs)/`): Vandaag, Verhalen, Locatie (een kaart, zie Locatie) en het ouderoverzicht met stapjes, luistertijd en dagdoel. Daaronder `src/app/ouder/kind.tsx` (profiel, opdrachten, kinderen toevoegen en verwijderen) en `src/app/ouder/toezicht.tsx` (oudercode wijzigen, luistertijd, privacy, uitloggen en account verwijderen). Afgeschermde schermen en de beveiliging van de ouderomgeving: zie Beveiliging |
-| Gebruiksvriendelijke interface | Een eigen kindportaal (`src/app/kind/[id]/(tabs)/`) met grote plaatjes: het avonturenpad, een stickerboek en de schatten (3D-modellen), en een tabbalk met plaatjes in plaats van woorden. Voetjes in plaats van getallen en voorleesknoppen voor kinderen die nog niet lezen |
+| Gebruiksvriendelijke interface | Een eigen kindportaal (`src/app/kind/[id]/(tabs)/`) met grote plaatjes: het avonturenpad, een stickerboek en de beloningen (3D-modellen/stickers), en een tabbalk met plaatjes in plaats van woorden. Voetjes in plaats van getallen en voorleesknoppen voor kinderen die nog niet lezen |
 | Audioboeken afspelen | `src/app/kind/[id]/luisteren.tsx`: luisterboekspeler met pauze, 15 seconden terug of vooruit en een hoofdstukkenlijst. Voorlezen gaat met `expo-speech` in het Nederlands (`src/hooks/useReader.ts`) |
 | Voortgang bijhouden | `src/state/AppState.tsx`: hoofdstuk per verhaal, stapjes en luistertijd per dag en stickers, per account opgeslagen in Supabase (`src/state/database.ts`) met een kopie op het toestel |
 | Stappenteller | `src/hooks/useStepCounter.ts` met `Pedometer` uit `expo-sensors` |
+| Punten en beloningen | Een kind verdient 5 punten wanneer het zijn eigen, ouder-instelbare dagdoel haalt (maximaal eenmaal per dag). De punten en beloningen worden per kind bijgehouden; aankopen worden online en atomisch verwerkt via Supabase |
 | Audioboeken ontgrendelen | `open_bij_stappen` per boek in `src/db/audioboeken.ts`: nieuwe verhalen gaan open na een totaal aantal stapjes, en het kind ziet dan 'Hoera, een nieuw verhaal!' (`src/app/kind/[id]/nieuw-verhaal.tsx`) |
 
 ## Navigatie
@@ -126,14 +150,14 @@ Welkom ── Account maken (naam, e-mailadres en wachtwoord) ──┐
                                                                    geen pincode op dit toestel ──> pincode kiezen
                                                                    niets ──> Wie gaat er lopen?
 
-Wie gaat er lopen? ── kind ──> KINDPORTAAL   tabbalk: Avontuur | Stickers | Schatten
+Wie gaat er lopen? ── kind ──> KINDPORTAAL   tabbalk: Avontuur | Stickers | Beloningen
                    ── Voor ouders ──> pincode ──> OUDEROMGEVING   tabbalk: Vandaag | Verhalen | Locatie | Ouders
                                       pincode vergeten ──> wachtwoord van het account ──> nieuwe pincode
 
 Kindportaal
-  Avontuur   verhaal kiezen op het pad, Ga lopen ──> Loopmodus ──> Opdracht ──> Goed gedaan! (sticker)
-  Stickers   volgende sticker, voetjes van vandaag en het stickerboek
-  Schatten   3D-modellen om rond te draaien
+  Avontuur     verhaal kiezen op het pad, Ga lopen ──> Loopmodus ──> Opdracht ──> Goed gedaan! (sticker)
+  Stickers     volgende sticker, voetjes van vandaag en het stickerboek
+  Beloningen   modellen en stickers ontgrendelen met punten
   figuurtje linksboven ──> Wie gaat er lopen?
   genoeg stapjes voor een nieuw verhaal ──> Hoera, een nieuw verhaal!
 
@@ -159,7 +183,7 @@ src/
     welkom.tsx, registreren.tsx, inloggen.tsx
     eerste-kind.tsx, pincode.tsx, pincode-vergeten.tsx
     kind/              kind kiezen
-      [id]/(tabs)/     kindportaal: avonturenpad, stickerboek en schatten
+      [id]/(tabs)/     kindportaal: avonturenpad, stickerboek en beloningen
       [id]/            loopmodus, opdracht, beloning, nieuw verhaal, luisterboek
     ouder/(tabs)/      ouderomgeving: Vandaag, Verhalen, Locatie, ouderoverzicht
     ouder/             kindaccount, ouderlijk toezicht
