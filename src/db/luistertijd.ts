@@ -1,12 +1,10 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
+import { enqueueAdditiveEvent } from './additiveEvents';
 
-// De luistertijd (seconden voorgelezen) per kind per dag, in de database op de telefoon (zie
-// migratie 4 in migrations.ts). Werkt net als de stapjes (stappen.ts): de app schrijft hierin;
-// src/state/sync.ts stuurt van hieruit naar de tabel luistertijd in Supabase wat daar nog niet staat,
-// en zet hier de luistertijd neer die van een ander toestel komt.
+// De luistertijd (seconden voorgelezen) per kind per dag, in de database op de telefoon. Pending
+// additive events are stored separately and reconciled with server totals during sync.
 //
-// `seconden` is wat deze telefoon weet, `verstuurd` wat er in Supabase staat. Verschillen ze, dan moet
-// die dag nog verstuurd worden.
+// `verstuurd` tracks the old server baseline so existing unsent totals can be migrated to events.
 
 export type LuisterRij = { kind_id: string; datum: string; seconden: number };
 
@@ -17,13 +15,15 @@ const vraagtekens = (n: number) => Array.from({ length: n }, () => '?').join(', 
 
 /** Telt nieuwe luistertijd op bij die van een dag. */
 export async function telLuistertijd(db: SQLiteDatabase, kindId: string, datum: string, seconden: number) {
-  await db.runAsync(
-    `INSERT INTO luistertijd (kind_id, datum, seconden) VALUES (?, ?, ?)
-     ON CONFLICT (kind_id, datum) DO UPDATE SET seconden = seconden + excluded.seconden`,
-    kindId,
-    datum,
-    seconden,
-  );
+  await enqueueAdditiveEvent(db, kindId, datum, seconden, 'listeningSeconds', async () => {
+    await db.runAsync(
+      `INSERT INTO luistertijd (kind_id, datum, seconden) VALUES (?, ?, ?)
+       ON CONFLICT (kind_id, datum) DO UPDATE SET seconden = seconden + excluded.seconden`,
+      kindId,
+      datum,
+      seconden,
+    );
+  });
 }
 
 /** De luistertijd per dag van deze kinderen. Een kind zonder luistertijd krijgt een leeg object. */
@@ -54,9 +54,8 @@ export async function markeerLuistertijdVerstuurd(db: SQLiteDatabase, rows: Luis
 }
 
 /**
- * Zet de luistertijd uit Supabase neer, bijvoorbeeld die van een ander toestel. Een dag waarvan deze
- * telefoon nog luistertijd moet versturen, houdt het eigen aantal: wie als laatste verstuurt, bepaalt
- * het aantal van die dag (net als bij de stapjes).
+ * Legacy snapshot helper. Normal sync reconciles authoritative totals plus pending events through
+ * `additiveEvents.ts`.
  */
 export async function neemServerLuistertijdOver(db: SQLiteDatabase, kindId: string, dagen: Dagen) {
   if (Object.keys(dagen).length === 0) return;

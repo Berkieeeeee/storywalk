@@ -1,8 +1,10 @@
 import type { AvatarKey } from '@/data/images';
 import type { SQLiteDatabase } from 'expo-sqlite';
 import { getAudiobookIdMap, type LocalPlaybackPosition } from '@/db/audiobookStore';
+import { applyServerAdditiveTotals } from '@/db/additiveEvents';
 import type {
   AppStateDTO,
+  AdditiveEventDTO,
   AudiobookCatalogDTO,
   AudiobookMediaUrlDTO,
   PlaybackPositionDTO,
@@ -44,13 +46,13 @@ function activeAudiobookForApi(value: string, audiobookIds: Map<string, string>)
 
 function stateToApi(state: State, audiobookIds: Map<string, string>): AppStateDTO {
   return {
-    ...state,
+    parentName: state.parentName,
     children: state.children.map((child) => ({
-      ...child,
+      id: child.id,
+      name: child.name,
+      avatar: child.avatar,
+      settings: child.settings,
       activeStoryId: activeAudiobookForApi(child.activeStoryId, audiobookIds),
-      seenUnlocks: [],
-      stickers: [],
-      progress: {},
     })),
   };
 }
@@ -62,8 +64,13 @@ function stateFromApi(state: NonNullable<SyncResponseDTO['state']>, audiobookCod
       throw new AccountError(`De server gaf een onbekend figuurtje terug voor ${child.name}.`);
     }
     return {
-      ...child,
+      id: child.id,
+      name: child.name,
       avatar: child.avatar,
+      settings: child.settings,
+      totalSteps: child.totalSteps ?? 0,
+      days: child.days ?? {},
+      listened: child.listened ?? {},
       activeStoryId: child.activeStoryId ? fromId(child.activeStoryId) : '',
       seenUnlocks: [],
       stickers: [],
@@ -91,12 +98,23 @@ export async function checkBackendOnline(): Promise<boolean> {
 
 /** Loads the latest complete state from the backend using the signed-in Supabase session. */
 export async function loadRemote(db: SQLiteDatabase): Promise<State> {
-  const ids = await audiobookIds(db);
   const response = await requestSync({ action: 'load' });
   if (!response.state || !Array.isArray(response.state.children)) {
     throw new AccountError('De server gaf ongeldige accountgegevens terug.');
   }
-  return stateFromApi(response.state, ids.byId);
+  return decodeRemoteState(db, response.state);
+}
+
+export async function decodeRemoteState(db: SQLiteDatabase, state: AppStateDTO): Promise<State> {
+  await applyRemoteTotals(db, state);
+  const ids = await audiobookIds(db);
+  return stateFromApi(state, ids.byId);
+}
+
+async function applyRemoteTotals(db: SQLiteDatabase, state: AppStateDTO) {
+  for (const child of state.children) {
+    await applyServerAdditiveTotals(db, child.id, child.days, child.listened);
+  }
 }
 
 /** Sends the complete local state to the authenticated backend for an atomic per-parent update. */
@@ -110,7 +128,28 @@ export async function pushChanges(db: SQLiteDatabase, prev: State, next: State):
   if (!response.state || !Array.isArray(response.state.children)) {
     throw new AccountError('De server gaf geen geldige accountgegevens terug na synchronisatie.');
   }
+  await applyRemoteTotals(db, response.state);
   return stateFromApi(response.state, ids.byId);
+}
+
+export async function syncAdditiveEvents(
+  events: AdditiveEventDTO[],
+): Promise<{ acceptedEventIds: string[]; state: NonNullable<SyncResponseDTO['state']> }> {
+  const response = await requestSync({ action: 'sync-additive-events', events });
+  const acceptedEventIds = response.acceptedEventIds;
+  if (
+    !Array.isArray(acceptedEventIds) ||
+    !acceptedEventIds.every((id) => typeof id === 'string') ||
+    !response.state ||
+    !Array.isArray(response.state.children)
+  ) {
+    throw new AccountError('De server gaf geen geldige bevestiging van de stapjes en luistertijd terug.');
+  }
+  const sentIds = new Set(events.map((event) => event.eventId));
+  if (new Set(acceptedEventIds).size !== acceptedEventIds.length || acceptedEventIds.some((id) => !sentIds.has(id))) {
+    throw new AccountError('De server bevestigde een onbekend synchronisatie-event.');
+  }
+  return { acceptedEventIds, state: response.state };
 }
 
 export async function syncPlayback(

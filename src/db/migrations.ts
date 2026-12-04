@@ -263,4 +263,17 @@ export const MIGRATIONS: string[] = [
   DROP TABLE IF EXISTS audiobestand;
   `,
 
+  // 8. Durable, idempotent outbox for additive step and listening-time events.
+  `
+  CREATE TABLE pending_additive_events (
+    event_id TEXT PRIMARY KEY NOT NULL,
+    child_id TEXT NOT NULL,
+    event_date TEXT NOT NULL,
+    metric TEXT NOT NULL CHECK (metric IN ('steps', 'listeningSeconds')),
+    delta INTEGER NOT NULL CHECK (delta > 0 AND delta <= 2147483647)
+  );
+  CREATE INDEX pending_additive_events_child_date
+    ON pending_additive_events(child_id, event_date, metric);
+  `,
+
 ];

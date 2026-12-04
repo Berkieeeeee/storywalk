@@ -92,7 +92,7 @@ export type DownloadedAudiobookDTO = {
   download_status: 'downloading' | 'completed' | 'failed';
 };
 
-/** Complete app-state snapshot used by offline storage and the authenticated sync endpoint. */
+/** Replaceable profile/settings snapshot used by the authenticated sync endpoint. */
 export type AppStateDTO = {
   parentName: string | null;
   children: Array<{
@@ -104,15 +104,21 @@ export type AppStateDTO = {
       balanceTasks: boolean;
       fastTasks: boolean;
     };
-    totalSteps: number;
-    days: Record<string, number>;
-    listened: Record<string, number>;
-    seenUnlocks: string[];
     /** UUID van het actieve audioboek; '' als er geen is (de backend weigert null). */
     activeStoryId: string;
-    progress: Record<string, { chapter: number; bank: number; done: boolean }>;
-    stickers: string[];
+    /** Additive totals may be returned by the API, but are never sent in account snapshots. */
+    totalSteps?: number;
+    days?: Record<string, number>;
+    listened?: Record<string, number>;
   }>;
+};
+
+export type AdditiveEventDTO = {
+  eventId: string;
+  childId: string;
+  date: string;
+  delta: number;
+  metric: 'steps' | 'listeningSeconds';
 };
 
 export type SyncRequestDTO =
@@ -120,6 +126,7 @@ export type SyncRequestDTO =
   | { action: 'load' }
   | { action: 'delete-account' }
   | { action: 'sync-playback'; childIds: string[]; positions: PlaybackPositionDTO[] }
+  | { action: 'sync-additive-events'; events: AdditiveEventDTO[] }
   | { action: 'sync'; base: AppStateDTO; state: AppStateDTO };
 
 export type PlaybackPositionDTO = {
@@ -133,6 +140,7 @@ export type SyncResponseDTO = {
   online: true;
   state?: AppStateDTO;
   positions?: PlaybackPositionDTO[];
+  acceptedEventIds?: string[];
 };
 
 export type AudiobookCatalogDTO = {

@@ -1,27 +1,25 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 import {
+  acknowledgeAdditiveEvents,
+  clearAdditiveEvents,
+  pendingAdditiveEvents,
+  queueLegacyAdditiveChanges,
+} from '@/db/additiveEvents';
+import {
   leesLuistertijd,
-  markeerLuistertijdVerstuurd,
-  neemServerLuistertijdOver,
-  onverstuurdeLuistertijd,
   telLuistertijd,
   wisLuistertijd,
   zetOudeLuistertijdOver,
 } from '@/db/luistertijd';
 import {
   leesStappen,
-  markeerVerstuurd,
-  neemServerStappenOver,
-  onverstuurdeStappen,
   telStappen,
   wisStappen,
   zetOudeStappenOver,
 } from '@/db/stappen';
 import {
   leesVoortgang,
-  markeerVoortgangVerstuurd,
   neemServerVoortgangOver,
-  onverstuurdeVoortgang,
   schrijfVoortgang,
   wisVoortgang,
   zetOudeVoortgangOver,
@@ -35,7 +33,14 @@ import {
   type LocalPlaybackPosition,
 } from '@/db/audiobookStore';
 import type { State } from './AppState';
-import { checkBackendOnline, loadRemote, pushChanges, syncPlayback as syncRemotePlayback } from './database';
+import {
+  checkBackendOnline,
+  decodeRemoteState,
+  loadRemote,
+  pushChanges,
+  syncAdditiveEvents,
+  syncPlayback as syncRemotePlayback,
+} from './database';
 import { Cache, saveCache } from './storage';
 
 // Wijzigingen worden een paar seconden verzameld en dan in één keer verstuurd. Zo gaat niet
@@ -45,21 +50,13 @@ const DELAY = 3000;
 const RETRY = 30000;
 const PLAYBACK_DELAY = 10000;
 
-type PendingSnapshot = {
-  base: State;
-  state: State;
-  steps: Awaited<ReturnType<typeof onverstuurdeStappen>>;
-  listening: Awaited<ReturnType<typeof onverstuurdeLuistertijd>>;
-  progress: Awaited<ReturnType<typeof onverstuurdeVoortgang>>;
-};
-
 /**
  * Houdt de gegevens van één ouder gelijk met de database. `state` is wat de app laat zien,
  * `remote` wat de database al heeft. Beide worden ook op het toestel bewaard (zie storage.ts),
  * zodat wijzigingen zonder internet niet verloren gaan.
  *
- * Legacy step totals are retained in SQLite and the state DTO for account compatibility.
- * De SQLite-cache bewaart de overige state en de laatste bekende remote snapshot.
+ * Additive totals live in SQLite and sync through a durable event outbox. The remote snapshot only
+ * contains replaceable profile and settings fields.
  */
 export class Sync {
   state: State;
@@ -70,7 +67,6 @@ export class Sync {
   // Schrijfacties naar de database op de telefoon, achter elkaar. Versturen wacht hierop.
   private writes: Promise<void> = Promise.resolve();
   private stopped = false;
-  private pendingSnapshot: PendingSnapshot | null = null;
   private pendingPlayback: LocalPlaybackPosition[] | null = null;
 
   constructor(
@@ -116,7 +112,7 @@ export class Sync {
 
   /** Nieuwe luistertijd. De app zet die zelf ook in `state` (zie addListened in AppState). */
   addListened(kindId: string, datum: string, seconden: number) {
-    if (this.stopped) return;
+    if (this.stopped || seconden <= 0) return;
     this.write(() => telLuistertijd(this.db, kindId, datum, seconden));
   }
 
@@ -178,8 +174,6 @@ export class Sync {
     // De gegevens van de server in de database op de telefoon zetten, en de schermen die laten zien.
     await this.writes;
     for (const c of server.children) {
-      await neemServerStappenOver(this.db, c.id, c.days);
-      await neemServerLuistertijdOver(this.db, c.id, c.listened);
       await neemServerVoortgangOver(this.db, c.id, c.progress, {});
     }
     const gone = before.children.filter((c) => !server.children.some((s) => s.id === c.id)).map((c) => c.id);
@@ -225,31 +219,66 @@ export class Sync {
     if (this.stopped) return false;
     try {
       await this.writes;
-      if (!this.pendingSnapshot) {
-        const next = this.state;
-        const ids = new Set(next.children.map((c) => c.id));
-        const steps = (await onverstuurdeStappen(this.db)).filter((r) => ids.has(r.kind_id));
-        const listening = (await onverstuurdeLuistertijd(this.db)).filter((r) => ids.has(r.kind_id));
-        const progress = (await onverstuurdeVoortgang(this.db)).filter((r) => ids.has(r.kind_id));
-        if (next !== this.remote || steps.length > 0 || listening.length > 0 || progress.length > 0) {
-          this.pendingSnapshot = { base: this.remote, state: next, steps, listening, progress };
+      await queueLegacyAdditiveChanges(this.db);
+
+      const previousRemote = this.remote;
+      let server = await loadRemote(this.db);
+      server = await this.withLocal(server);
+      this.state = await this.withLocal(this.state);
+      const serverIds = new Set(server.children.map((child) => child.id));
+      const previousIds = new Set(previousRemote.children.map((child) => child.id));
+      const deletedRemotely = previousRemote.children
+        .filter((child) => !serverIds.has(child.id))
+        .map((child) => child.id);
+      if (deletedRemotely.length > 0) {
+        await this.wis(deletedRemotely);
+        await clearPlaybackPositions(this.db, deletedRemotely);
+        this.pendingPlayback =
+          this.pendingPlayback?.filter((position) => !deletedRemotely.includes(position.childId)) ?? null;
+        this.state = {
+          ...this.state,
+          children: this.state.children.filter((child) => !deletedRemotely.includes(child.id)),
+        };
+        this.onMergedState?.(this.state);
+      }
+      const newChildren = this.state.children.filter((child) => !serverIds.has(child.id) && !previousIds.has(child.id));
+      if (newChildren.length > 0) {
+        const seedState = { ...server, children: [...server.children, ...newChildren] };
+        const seeded = await pushChanges(this.db, server, seedState);
+        server = await this.withLocal(seeded);
+        this.remote = server;
+        this.state = await this.withLocal(this.state);
+      }
+
+      const events = await pendingAdditiveEvents(this.db, server.children.map((child) => child.id));
+      if (events.length > 0) {
+        const result = await syncAdditiveEvents(events);
+        await acknowledgeAdditiveEvents(this.db, result.acceptedEventIds);
+        const eventState = await decodeRemoteState(this.db, result.state);
+        server = await this.withLocal(eventState);
+        this.remote = server;
+        this.state = await this.withLocal(this.state);
+        this.onMergedState?.(this.state);
+        if (result.acceptedEventIds.length !== events.length) {
+          this.schedule(RETRY);
+          return false;
         }
       }
 
-      const snapshot = this.pendingSnapshot;
-      if (snapshot) {
-        const merged = await pushChanges(this.db, snapshot.base, snapshot.state);
-        await markeerVerstuurd(this.db, snapshot.steps);
-        await markeerLuistertijdVerstuurd(this.db, snapshot.listening);
-        await markeerVoortgangVerstuurd(this.db, snapshot.progress);
+      const next = this.state;
+      if (!sameReplaceableState(next, server)) {
+        const merged = await pushChanges(this.db, server, next);
         this.remote = await this.withLocal(merged);
-        this.pendingSnapshot = null;
-        if (this.state === snapshot.state) {
-          this.state = this.remote;
-          this.onMergedState?.(this.remote);
+        if (this.state === next) {
+          this.state = await this.withLocal(merged);
+          this.onMergedState?.(this.state);
+        } else {
+          this.state = await this.withLocal(this.state);
         }
-        this.save();
+      } else {
+        this.remote = server;
       }
+      this.save();
 
       const childIds = this.state.children.map((child) => child.id);
       const rows = await getPlaybackPositions(this.db, childIds, true);
@@ -270,9 +299,20 @@ export class Sync {
         this.pendingPlayback = null;
       }
 
-      if (this.state !== this.remote) this.schedule(DELAY);
+      const beforeLatestLoad = this.state;
+      const latest = await loadRemote(this.db);
+      this.remote = await this.withLocal(latest);
+      if (this.state === beforeLatestLoad) {
+        this.state = this.remote;
+        this.onMergedState?.(this.remote);
+      } else {
+        this.state = await this.withLocal(this.state);
+        this.schedule(DELAY);
+      }
       const stillPending = await getPlaybackPositions(this.db, childIds, true);
       if (stillPending.length > 0) this.schedulePlayback(PLAYBACK_DELAY);
+      if ((await pendingAdditiveEvents(this.db, childIds)).length > 0) this.schedule(RETRY);
+      this.save();
       return true;
     } catch (e) {
       console.warn('[sync] Remote sync failed; local changes are retained for retry.', e);
@@ -336,7 +376,8 @@ export class Sync {
   private wis(ids: string[]) {
     return wisStappen(this.db, ids)
       .then(() => wisLuistertijd(this.db, ids))
-      .then(() => wisVoortgang(this.db, ids));
+      .then(() => wisVoortgang(this.db, ids))
+      .then(() => clearAdditiveEvents(this.db, ids));
   }
 
   private write(task: () => Promise<void>) {
@@ -353,6 +394,20 @@ export class Sync {
       ).catch((e: unknown) => console.warn('[sync] Could not save the local cache.', e));
     }
   }
+}
+
+function sameReplaceableState(left: State, right: State) {
+  const project = (state: State) => ({
+    parentName: state.parentName,
+    children: state.children.map(({ id, name, avatar, settings, activeStoryId }) => ({
+      id,
+      name,
+      avatar,
+      settings,
+      activeStoryId,
+    })),
+  });
+  return JSON.stringify(project(left)) === JSON.stringify(project(right));
 }
 
 // Stapdagen worden apart in SQLite bewaard; de overige gegevens blijven onderdeel van de snapshot.

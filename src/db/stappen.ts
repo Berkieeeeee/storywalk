@@ -1,9 +1,9 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
+import { enqueueAdditiveEvent, nieuwLokaalId } from './additiveEvents';
 
-// Step totals per child/day. The future full-audiobook walk gate can use the same local queue and sync.
+// Daily step totals are the local view; pending additive events are stored separately.
 //
-// `aantal` is wat deze telefoon weet, `verstuurd` wat er in Supabase staat. Verschillen ze, dan moet
-// die dag nog verstuurd worden.
+// `verstuurd` tracks the old server baseline so existing unsent totals can be migrated to events.
 
 export type StapRij = { kind_id: string; datum: string; aantal: number };
 
@@ -14,27 +14,18 @@ const vraagtekens = (n: number) => Array.from({ length: n }, () => '?').join(', 
 
 /** Telt nieuwe stapjes op bij die van een dag. */
 export async function telStappen(db: SQLiteDatabase, kindId: string, datum: string, aantal: number) {
-  await db.runAsync(
-    `INSERT INTO stappen (kind_id, datum, aantal) VALUES (?, ?, ?)
-     ON CONFLICT (kind_id, datum) DO UPDATE SET aantal = aantal + excluded.aantal`,
-    kindId,
-    datum,
-    aantal,
-  );
+  await enqueueAdditiveEvent(db, kindId, datum, aantal, 'steps', async () => {
+    await db.runAsync(
+      `INSERT INTO stappen (kind_id, datum, aantal) VALUES (?, ?, ?)
+       ON CONFLICT (kind_id, datum) DO UPDATE SET aantal = aantal + excluded.aantal`,
+      kindId,
+      datum,
+      aantal,
+    );
+  });
 }
 
-/** Generates a UUID-shaped local identifier without requiring a network request. */
-export async function nieuwLokaalId(db: SQLiteDatabase): Promise<string> {
-  const row = await db.getFirstAsync<{ id: string }>(
-    `SELECT lower(hex(randomblob(4))) || '-' ||
-            lower(hex(randomblob(2))) || '-' ||
-            lower(hex(randomblob(2))) || '-' ||
-            lower(hex(randomblob(2))) || '-' ||
-            lower(hex(randomblob(6))) AS id`,
-  );
-  if (!row?.id) throw new Error('SQLite kon geen lokaal id genereren.');
-  return row.id;
-}
+export { nieuwLokaalId };
 
 /** De stapjes per dag van deze kinderen. Een kind zonder stapjes krijgt een leeg object. */
 export async function leesStappen(db: SQLiteDatabase, kindIds: string[]): Promise<Map<string, Dagen>> {
@@ -64,9 +55,8 @@ export async function markeerVerstuurd(db: SQLiteDatabase, rows: StapRij[]) {
 }
 
 /**
- * Zet de stapjes uit Supabase neer, bijvoorbeeld die van een ander toestel. Een dag waarvan deze
- * telefoon nog stapjes moet versturen, houdt het eigen aantal: wie als laatste verstuurt, bepaalt het
- * aantal van die dag (zie README, Hoe de app synchroniseert).
+ * Legacy snapshot helper. Normal sync reconciles authoritative totals plus pending events through
+ * `additiveEvents.ts`.
  */
 export async function neemServerStappenOver(db: SQLiteDatabase, kindId: string, dagen: Dagen) {
   if (Object.keys(dagen).length === 0) return;
