@@ -78,7 +78,7 @@ export function ChoosePin({ onDone }: { onDone: (pin: string) => void | Promise<
       </View>
       <View className="mt-2 gap-3">
         <PinDots length={value.length} error={mismatch} />
-        {repeat && !mismatch ? (
+        {!mismatch ? (
           <Pressable accessibilityRole="button" onPress={restart} className="h-10 items-center justify-center self-center px-4">
             <Txt variant="label" color={colors.clay}>
               Andere pincode kiezen
