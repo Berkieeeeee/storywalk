@@ -3,7 +3,13 @@ import { useSQLiteContext } from 'expo-sqlite';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState as RNAppState } from 'react-native';
 import type { AvatarKey } from '@/data/images';
-import { getCachedAudiobookCatalog } from '@/db/audiobookStore';
+import {
+  clearLocalAudiobookSelection,
+  getCachedAudiobookCatalog,
+  getLocalAudiobook,
+  getLocalAudiobookCatalog,
+  saveLocalAudiobookSelection,
+} from '@/db/audiobookStore';
 import { nieuwLokaalId } from '@/db/stappen';
 import type { AudiobookCatalogDTO } from './dto';
 import { Account, checkPassword, createAccount, currentAccount, onSignedOut, removeAccount, signIn, signOut } from './accounts';
@@ -87,6 +93,7 @@ type Ctx = {
   audiobooksLoading: boolean;
   audiobooksError: string | null;
   refreshAudiobooks: () => Promise<void>;
+  addLocalAudiobook: (book: AudiobookCatalogDTO) => void;
   getChild: (id: string) => Child | undefined;
   /**
    * Of de ouderomgeving met de pincode is geopend. Wordt niet bewaard, en gaat weer op slot zodra je
@@ -119,6 +126,7 @@ type Ctx = {
   updateSettings: (id: string, patch: Partial<ChildSettings>) => void;
   addSteps: (id: string, steps: number) => void;
   addListened: (id: string, seconds: number) => void;
+  completeAudiobook: (childId: string, bookCode: string) => void;
   setPlaybackPosition: (childId: string, bookCode: string, positionSeconds: number) => void;
   setActiveAudiobook: (id: string, audiobookId: string) => void;
   /** Of dit de pincode is. Telt foute pogingen; tijdens de wachttijd is het antwoord altijd nee. */
@@ -168,14 +176,17 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
 
   const refreshAudiobooks = useCallback(async () => {
     let cached: AudiobookCatalogDTO[] = [];
+    let local: AudiobookCatalogDTO[] = [];
     setAudiobooksError(null);
     setAudiobooksLoading(true);
     try {
+      local = await getLocalAudiobookCatalog(db);
       cached = await getCachedAudiobookCatalog(db);
-      setAudiobooks(cached);
-      setAudiobooks(await fetchAudiobookCatalog(db));
+      setAudiobooks([...cached, ...local]);
+      setAudiobooks([...(await fetchAudiobookCatalog(db)), ...local]);
     } catch (error) {
       const detail = error instanceof Error ? error.message : 'Onbekende fout.';
+      setAudiobooks([...cached, ...local]);
       setAudiobooksError(
         cached.length > 0
           ? `De catalogus kon niet worden bijgewerkt; opgeslagen luisterboeken worden getoond. ${detail}`
@@ -186,6 +197,10 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       setAudiobooksLoading(false);
     }
   }, [db]);
+
+  const addLocalAudiobook = useCallback((book: AudiobookCatalogDTO) => {
+    setAudiobooks((current) => [...current.filter((item) => item.id !== book.id), book].sort((a, b) => a.title.localeCompare(b.title)));
+  }, []);
 
   const updatePinLock = useCallback((accountId: string, lock: PinLock) => {
     pinLockRef.current = lock;
@@ -362,6 +377,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       audiobooksLoading,
       audiobooksError,
       refreshAudiobooks,
+      addLocalAudiobook,
       getChild: (id) => state.children.find((c) => c.id === id),
       parentUnlocked,
       setParentUnlocked,
@@ -439,9 +455,28 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
 
       addListened,
 
+      completeAudiobook: (childId, bookCode) =>
+        updateChild(childId, (child) => {
+          const progress = child.progress[bookCode] ?? { chapter: 0, bank: 0, done: false };
+          if (progress.done) return child;
+          return {
+            ...child,
+            progress: { ...child.progress, [bookCode]: { ...progress, done: true } },
+          };
+        }),
+
       setPlaybackPosition,
 
-      setActiveAudiobook: (id, audiobookId) => updateChild(id, (c) => ({ ...c, activeStoryId: audiobookId })),
+      setActiveAudiobook: (id, audiobookId) => {
+        void (async () => {
+          if (await getLocalAudiobook(db, audiobookId)) {
+            await saveLocalAudiobookSelection(db, id, audiobookId);
+          } else {
+            await clearLocalAudiobookSelection(db, id);
+          }
+          updateChild(id, (c) => ({ ...c, activeStoryId: audiobookId }));
+        })().catch((error: unknown) => console.warn('Geselecteerd luisterboek lokaal opslaan mislukt:', error));
+      },
 
       verifyPin: async (pin) => {
         if (!account || Date.now() < pinLockRef.current.until) return false;
@@ -459,7 +494,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         setHasPin(true);
       },
     }),
-    [ready, account, hasPin, justRegistered, state, audiobooks, audiobooksLoading, audiobooksError, refreshAudiobooks, parentUnlocked, pinLock, open, close, updateChild, addChild, updatePinLock, allowSystemDialog, setPlaybackPosition, addSteps, addListened, db],
+    [ready, account, hasPin, justRegistered, state, audiobooks, audiobooksLoading, audiobooksError, refreshAudiobooks, addLocalAudiobook, parentUnlocked, pinLock, open, close, updateChild, addChild, updatePinLock, allowSystemDialog, setPlaybackPosition, addSteps, addListened, db],
   );
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;

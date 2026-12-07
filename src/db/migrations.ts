@@ -276,6 +276,32 @@ export const MIGRATIONS: string[] = [
     ON pending_additive_events(child_id, event_date, metric);
   `,
 
+  // 9. Audiobooks stored only on this device, plus a local-only selected book per child.
+  `
+  CREATE TABLE device_audiobooks (
+    id TEXT PRIMARY KEY NOT NULL,
+    title TEXT NOT NULL,
+    description TEXT NOT NULL,
+    audio_uri TEXT NOT NULL,
+    cover_uri TEXT NOT NULL,
+    file_size_bytes INTEGER NOT NULL CHECK (file_size_bytes > 0),
+    created_at TEXT NOT NULL
+  );
+
+  CREATE TABLE device_audiobook_selections (
+    child_id TEXT PRIMARY KEY NOT NULL,
+    audiobook_id TEXT NOT NULL REFERENCES device_audiobooks(id) ON DELETE CASCADE
+  );
+  `,
+
+  // 10. Audiobooks blocked for a child on this device; books without a row stay allowed.
+  `
+  CREATE TABLE device_child_audiobook_blocks (
+    child_id TEXT NOT NULL,
+    audiobook_id TEXT NOT NULL,
+    PRIMARY KEY (child_id, audiobook_id)
+  );
+  `,
   // 9. An empty local cache is not a valid baseline for interpreting server-side deletions.
   `
   ALTER TABLE sync_cache

@@ -6,7 +6,7 @@ import { getAudiobookCoverUrl } from '@/state/database';
 import type { AudiobookCatalogDTO } from '@/state/dto';
 
 type Props = {
-  book: Pick<AudiobookCatalogDTO, 'id' | 'title' | 'coverImagePath'>;
+  book: Pick<AudiobookCatalogDTO, 'id' | 'title' | 'coverImagePath' | 'localCoverUri'>;
   className?: string;
   placeholderClassName?: string;
   style?: StyleProp<ViewStyle>;
@@ -28,6 +28,12 @@ export function AudiobookCover({
   useEffect(() => {
     let current = true;
     setCoverFailed(false);
+    if (book.localCoverUri) {
+      setCoverUrl(book.localCoverUri);
+      return () => {
+        current = false;
+      };
+    }
     if (!book.coverImagePath) {
       setCoverUrl(null);
       return () => {
@@ -53,7 +59,7 @@ export function AudiobookCover({
     return () => {
       current = false;
     };
-  }, [book.coverImagePath, book.id, book.title]);
+  }, [book.coverImagePath, book.id, book.localCoverUri, book.title]);
 
   if (coverUrl && !coverFailed) {
     return (

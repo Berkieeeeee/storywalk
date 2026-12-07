@@ -3,6 +3,7 @@ import Svg, { Circle, Ellipse, G, Path, Rect } from 'react-native-svg';
 
 export type IconName =
   | 'speaker'
+  | 'reader'
   | 'lock'
   | 'check'
   | 'back'
@@ -31,6 +32,13 @@ export function Icon({ name, size = 24, color = '#3B2A20' }: Props) {
           <Path d="M11 5 6 9H3v6h3l5 4V5z" {...stroke} />
           <Path d="M15.5 8.5a5 5 0 0 1 0 7" {...stroke} />
           <Path d="M18.5 5.5a9 9 0 0 1 0 13" {...stroke} />
+        </Svg>
+      );
+    case 'reader':
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24">
+          <Circle cx={8} cy={5.5} r={2.5} {...stroke} />
+          <Path d="M6 9v3.5l4 2.5 3-2M6 12.5l-2 2 2 2 4-1M8 17l-1 3M11 16.5l1 3.5M11 15c2-1.5 5-1.5 7 0v5c-2-1.5-5-1.5-7 0M18 15c1.5-1 2.5-1 4 0v5c-1.5-1-2.5-1-4 0M19 5a4 4 0 0 1 2 1.5M19 2.5A7 7 0 0 1 22.5 5" {...stroke} />
         </Svg>
       );
     case 'lock':

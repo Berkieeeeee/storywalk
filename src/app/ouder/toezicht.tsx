@@ -10,7 +10,6 @@ import { Avatar } from '@/components/ui';
 import { listenTime } from '@/data/tijd';
 import { AccountError } from '@/state/accounts';
 import { Child, todayKey, useApp } from '@/state/AppState';
-import { getExpoPushTokenForTesting, registerPushNotifications, sendTestPushNotification } from '@/state/pushNotifications';
 import { plank } from '@/theme';
 
 // Na het uitloggen of verwijderen stuurt src/app/_layout.tsx terug naar het begin; de schermen
@@ -32,8 +31,6 @@ export default function Toezicht() {
         <ParentHeader title="Ouderlijk toezicht" subtitle="Oudercode, luistertijd, privacy en je account" />
 
         <ChangePin />
-
-        <PushNotificationsCard />
 
         <Card title="Luistertijd">
           {state.children.length === 0 && <T size={14}>Er is nog geen kind toegevoegd.</T>}
@@ -58,124 +55,6 @@ export default function Toezicht() {
         </Card>
       </ScrollView>
     </SafeAreaView>
-  );
-}
-
-function PushNotificationsCard() {
-  const [registered, setRegistered] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
-  const [error, setError] = useState(false);
-  const [testToken, setTestToken] = useState<string | null>(null);
-
-  const enable = async () => {
-    if (busy) return;
-    setBusy(true);
-    setMessage(null);
-    setError(false);
-    try {
-      const enabled = await registerPushNotifications();
-      setRegistered(enabled);
-      setMessage(
-        enabled
-          ? 'Pushmeldingen zijn op deze telefoon ingeschakeld.'
-          : 'Meldingen zijn niet toegestaan. Je kunt dit wijzigen in de instellingen van je telefoon.',
-      );
-      setError(!enabled);
-    } catch (e) {
-      console.warn('[notifications] Push registration failed.', e);
-      setMessage(e instanceof Error ? e.message : 'Pushmeldingen instellen is niet gelukt.');
-      setError(true);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const sendTest = async () => {
-    if (busy) return;
-    setBusy(true);
-    setMessage(null);
-    setError(false);
-    try {
-      await sendTestPushNotification();
-      setMessage('De testmelding is verstuurd. Het kan even duren voordat die aankomt.');
-    } catch (e) {
-      console.warn('[notifications] Test push failed.', e);
-      setMessage(e instanceof Error ? e.message : 'De testmelding kon niet worden verstuurd.');
-      setError(true);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const showTestToken = async () => {
-    if (busy) return;
-    setBusy(true);
-    setMessage(null);
-    setError(false);
-    try {
-      const token = await getExpoPushTokenForTesting();
-      if (!token) {
-        setMessage('Meldingen zijn niet toegestaan. Je kunt dit wijzigen in de instellingen van je telefoon.');
-        setError(true);
-        return;
-      }
-      setTestToken(token);
-      setMessage('Houd de token ingedrukt om hem te kopiëren naar Expo’s push testformulier.');
-    } catch (e) {
-      console.warn('[notifications] Could not get an Expo test token.', e);
-      setMessage(e instanceof Error ? e.message : 'Het Expo-testtoken kon niet worden opgehaald.');
-      setError(true);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <Card title="Pushmeldingen">
-      <T size={14}>Kies zelf of StoryWalk meldingen op deze telefoon mag laten zien.</T>
-      <PillButton
-        label={busy ? 'Even wachten…' : 'Pushmeldingen inschakelen'}
-        variant="secondary"
-        height={46}
-        size={16}
-        onPress={() => void enable()}
-        disabled={busy}
-        className="border border-plank-line"
-      />
-      {__DEV__ && (
-        <PillButton
-          label={busy ? 'Even wachten…' : 'Expo-testtoken tonen'}
-          variant="secondary"
-          height={46}
-          size={16}
-          onPress={() => void showTestToken()}
-          disabled={busy}
-          className="border border-plank-line"
-        />
-      )}
-      {__DEV__ && testToken && (
-        <T size={12} className="break-all" selectable>
-          {testToken}
-        </T>
-      )}
-      {registered && (
-        <PillButton
-          label="Testmelding sturen"
-          variant="secondary"
-          height={46}
-          size={16}
-          onPress={() => void sendTest()}
-          disabled={busy}
-          className="border border-plank-line"
-        />
-      )}
-      {message && (
-        <T size={14} color={error ? '#B3261E' : plank.text} accessibilityRole={error ? 'alert' : undefined}>
-          {message}
-        </T>
-      )}
-    </Card>
   );
 }
 

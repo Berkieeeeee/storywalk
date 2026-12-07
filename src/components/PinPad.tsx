@@ -73,19 +73,19 @@ export function ChoosePin({ onDone }: { onDone: (pin: string) => void | Promise<
         <Txt color={mismatch ? '#B3261E' : colors.muted}>
           {mismatch
             ? 'De pincodes zijn niet hetzelfde. Probeer het opnieuw.'
-            : 'Met deze vier cijfers kom je op deze telefoon in de ouderomgeving. Kies iets wat je kind niet weet.'}
+            : repeat
+              ? 'Vul dezelfde vier cijfers nog een keer in.'
+              : 'Met deze vier cijfers kom je op deze telefoon in de ouderomgeving. Kies iets wat je kind niet weet.'}
         </Txt>
       </View>
       <View className="mt-2 gap-3">
         <PinDots length={value.length} error={mismatch} />
-        {!mismatch ? (
+        {repeat && !mismatch && (
           <Pressable accessibilityRole="button" onPress={restart} className="h-10 items-center justify-center self-center px-4">
             <Txt variant="label" color={colors.clay}>
-              Andere pincode kiezen
+              Herhaal je pincode
             </Txt>
           </Pressable>
-        ) : (
-          <View className="h-10" />
         )}
       </View>
       <View className="mt-auto">
