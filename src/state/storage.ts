@@ -9,26 +9,33 @@ import type { State } from './AppState';
 const pinKey = (accountId: string) => `storywalk.pin.${accountId}`;
 const pinLockKey = (accountId: string) => `storywalk:pinlock:${accountId}`;
 const cacheKey = (accountId: string) => `storywalk:cache:${accountId}`;
-type CacheRow = { state_json: string; remote_json: string };
+type CacheRow = { state_json: string; remote_json: string; remote_initialized: number };
 
 /**
  * Kopie van de gegevens op het toestel, zodat de app ook zonder internet werkt.
  * `state` is wat de app laat zien, `remote` wat de database al heeft. Het verschil
  * wordt verstuurd zodra er weer verbinding is.
  */
-export type Cache = { state: State; remote: State };
+export type Cache = { state: State; remote: State; remoteInitialized: boolean };
 
 export async function loadCache(db: SQLiteDatabase, accountId: string): Promise<Cache | null> {
   const row = await db.getFirstAsync<CacheRow>(
-    'SELECT state_json, remote_json FROM sync_cache WHERE parent_id = ?',
+    'SELECT state_json, remote_json, remote_initialized FROM sync_cache WHERE parent_id = ?',
     accountId,
   );
-  if (row) return { state: JSON.parse(row.state_json) as State, remote: JSON.parse(row.remote_json) as State };
+  if (row) {
+    return {
+      state: JSON.parse(row.state_json) as State,
+      remote: JSON.parse(row.remote_json) as State,
+      remoteInitialized: row.remote_initialized === 1,
+    };
+  }
 
   // Upgrade the previous AsyncStorage cache once; future sync snapshots live in SQLite.
   const raw = await AsyncStorage.getItem(cacheKey(accountId));
   if (!raw) return null;
-  const cache = JSON.parse(raw) as Cache;
+  const previousCache = JSON.parse(raw) as Pick<Cache, 'state' | 'remote'> & Partial<Pick<Cache, 'remoteInitialized'>>;
+  const cache: Cache = { ...previousCache, remoteInitialized: previousCache.remoteInitialized ?? true };
   await saveCache(db, accountId, cache);
   await AsyncStorage.removeItem(cacheKey(accountId));
   return cache;
@@ -37,15 +44,17 @@ export async function loadCache(db: SQLiteDatabase, accountId: string): Promise<
 export async function saveCache(db: SQLiteDatabase, accountId: string, cache: Cache, offlineState: State = cache.state) {
   await withSerializedTransaction(db, async () => {
     await db.runAsync(
-      `INSERT INTO sync_cache (parent_id, state_json, remote_json, updated_at)
-       VALUES (?, ?, ?, datetime('now'))
+      `INSERT INTO sync_cache (parent_id, state_json, remote_json, remote_initialized, updated_at)
+       VALUES (?, ?, ?, ?, datetime('now'))
        ON CONFLICT(parent_id) DO UPDATE SET
          state_json = excluded.state_json,
          remote_json = excluded.remote_json,
+         remote_initialized = excluded.remote_initialized,
          updated_at = excluded.updated_at`,
       accountId,
       JSON.stringify(cache.state),
       JSON.stringify(cache.remote),
+      cache.remoteInitialized ? 1 : 0,
     );
     await persistOfflineState(db, accountId, offlineState);
   });

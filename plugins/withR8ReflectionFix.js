@@ -10,6 +10,11 @@ const RULES = `${MARKER}
 }
 -keep class * extends androidx.room.RoomDatabase { <init>(); }
 -keep class * extends androidx.work.InputMerger { <init>(); }`;
+const GL_FLUSH_MARKER = '# Keep the Expo GL JNI callback name for R8.';
+const GL_FLUSH_RULE = `${GL_FLUSH_MARKER}
+-keepclassmembers class expo.modules.gl.GLContext {
+  public void flush();
+}`;
 
 function withR8ReflectionFix(config) {
   return withDangerousMod(config, [
@@ -23,9 +28,12 @@ function withR8ReflectionFix(config) {
         if (error.code !== 'ENOENT') throw error;
       }
 
-      if (!contents.includes(MARKER)) {
+      const additions = [];
+      if (!contents.includes(MARKER)) additions.push(RULES);
+      if (!contents.includes(GL_FLUSH_MARKER)) additions.push(GL_FLUSH_RULE);
+      if (additions.length > 0) {
         const separator = contents.trim() ? '\n\n' : '';
-        await fs.writeFile(rulesPath, `${contents.trimEnd()}${separator}${RULES}\n`);
+        await fs.writeFile(rulesPath, `${contents.trimEnd()}${separator}${additions.join('\n\n')}\n`);
       }
       return config;
     },

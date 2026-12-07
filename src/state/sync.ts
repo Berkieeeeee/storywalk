@@ -71,15 +71,18 @@ export class Sync {
   private writes: Promise<void> = Promise.resolve();
   private stopped = false;
   private pendingPlayback: LocalPlaybackPosition[] | null = null;
+  private hasRemoteSnapshot: boolean;
 
   constructor(
     readonly accountId: string,
     cache: Cache,
     private readonly db: SQLiteDatabase,
     private readonly onMergedState?: (state: State) => void,
+    hasRemoteSnapshot = true,
   ) {
     this.state = cache.state;
     this.remote = cache.remote;
+    this.hasRemoteSnapshot = hasRemoteSnapshot;
   }
 
   /**
@@ -165,12 +168,14 @@ export class Sync {
 
   /**
    * Haalt de nieuwste gegevens uit de database, bijvoorbeeld van een ander toestel.
-   * Eerst gaan de eigen wijzigingen erheen. Geeft null als dat niet lukt of als de app
-   * intussen iets heeft veranderd; dan blijft alles zoals het is.
+   * Met een bekende serverkopie gaan eigen wijzigingen eerst; bij een eerste synchronisatie wordt de server
+   * eerst geladen. Geeft null als dat niet lukt of als de app intussen iets heeft veranderd.
    */
   async refresh(): Promise<State | null> {
     if (!(await checkBackendOnline())) return null;
-    if (!(await this.flush())) return null;
+    const hadRemoteSnapshot = this.hasRemoteSnapshot;
+    // On a new device, the empty initial state is not a deletion baseline. Load the server first.
+    if (hadRemoteSnapshot && !(await this.flush())) return null;
     const before = this.state;
     const server = await loadRemote(this.db);
     if (this.stopped || this.state !== before) return null;
@@ -179,18 +184,24 @@ export class Sync {
     for (const c of server.children) {
       await neemServerVoortgangOver(this.db, c.id, c.progress, {});
     }
-    const gone = before.children.filter((c) => !server.children.some((s) => s.id === c.id)).map((c) => c.id);
+    const serverIds = new Set(server.children.map((child) => child.id));
+    const localOnly = hadRemoteSnapshot ? [] : before.children.filter((child) => !serverIds.has(child.id));
+    const gone = hadRemoteSnapshot ? before.children.filter((c) => !serverIds.has(c.id)).map((c) => c.id) : [];
     if (gone.length) {
       await this.wis(gone);
       await clearPlaybackPositions(this.db, gone);
       this.pendingPlayback = this.pendingPlayback?.filter((position) => !gone.includes(position.childId)) ?? null;
     }
-    const merged = await this.withLocal(server);
+    const remote = await this.withLocal(server);
+    const merged = localOnly.length ? { ...remote, children: [...remote.children, ...localOnly] } : remote;
     if (this.stopped || this.state !== before) return null;
-    await this.syncPlaybackPositions(merged.children.map((child) => child.id));
+    await this.syncPlaybackPositions(remote.children.map((child) => child.id));
     if (this.stopped || this.state !== before) return null;
-    this.state = this.remote = merged;
+    this.state = merged;
+    this.remote = remote;
+    this.hasRemoteSnapshot = true;
     this.save();
+    if (!sameReplaceableState(merged, remote)) this.schedule(DELAY);
     return merged;
   }
 
@@ -221,6 +232,14 @@ export class Sync {
   private async push(): Promise<boolean> {
     if (this.stopped) return false;
     try {
+      if (!this.hasRemoteSnapshot) {
+        const loaded = await this.refresh();
+        if (loaded) this.onMergedState?.(loaded);
+        if (!this.hasRemoteSnapshot) {
+          this.schedule(RETRY);
+          return false;
+        }
+      }
       await this.writes;
       await queueLegacyAdditiveChanges(this.db);
       const progressRows = await onverstuurdeVoortgang(this.db);
@@ -407,7 +426,11 @@ export class Sync {
       saveCache(
         this.db,
         this.accountId,
-        { state: withoutDays(this.state), remote: withoutDays(this.remote) },
+        {
+          state: withoutDays(this.state),
+          remote: withoutDays(this.remote),
+          remoteInitialized: this.hasRemoteSnapshot,
+        },
         this.state,
       ).catch((e: unknown) => console.warn('[sync] Could not save the local cache.', e));
     }

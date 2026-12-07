@@ -302,4 +302,10 @@ export const MIGRATIONS: string[] = [
     PRIMARY KEY (child_id, audiobook_id)
   );
   `,
+  // 9. An empty local cache is not a valid baseline for interpreting server-side deletions.
+  `
+  ALTER TABLE sync_cache
+    ADD COLUMN remote_initialized INTEGER NOT NULL DEFAULT 1 CHECK (remote_initialized IN (0, 1));
+  `,
+
 ];

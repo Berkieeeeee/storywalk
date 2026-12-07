@@ -68,6 +68,12 @@ async function repairLocalSchema(db: SQLiteDatabase) {
         .replace(/\bCREATE INDEX\b/g, 'CREATE INDEX IF NOT EXISTS');
       await db.execAsync(idempotent);
     }
+    const cacheColumns = await db.getAllAsync<{ name: string }>('PRAGMA table_info(sync_cache)');
+    if (!cacheColumns.some((column) => column.name === 'remote_initialized')) {
+      await db.execAsync(
+        'ALTER TABLE sync_cache ADD COLUMN remote_initialized INTEGER NOT NULL DEFAULT 1 CHECK (remote_initialized IN (0, 1))',
+      );
+    }
   });
 }
 
