@@ -100,12 +100,14 @@ export function RoundButton({
   onPress,
   size = 44,
   bg = plank.cardSoft,
+  disabled,
   children,
 }: {
   label: string;
   onPress: () => void;
   size?: number;
   bg?: string;
+  disabled?: boolean;
   children: React.ReactNode;
 }) {
   return (
@@ -113,8 +115,9 @@ export function RoundButton({
       accessibilityRole="button"
       accessibilityLabel={label}
       onPress={onPress}
+      disabled={disabled}
       hitSlop={6}
-      className="items-center justify-center active:opacity-80"
+      className="items-center justify-center active:opacity-80 disabled:opacity-50"
       style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: bg }}
     >
       {children}

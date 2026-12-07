@@ -17,6 +17,7 @@ import { plank } from '@/theme';
 
 type PickedFile = DocumentPicker.DocumentPickerAsset;
 type NativeFilePart = { uri: string; name: string; type: string };
+const UPLOAD_CODE = '3456';
 
 function appendFile(form: FormData, field: string, file: PickedFile) {
   if (file.file) {
@@ -72,7 +73,8 @@ export default function UploadAudiobook() {
   const [description, setDescription] = useState('');
   const [audio, setAudio] = useState<PickedFile | null>(null);
   const [cover, setCover] = useState<PickedFile | null>(null);
-  const [localOnly, setLocalOnly] = useState(false);
+  const [localOnly, setLocalOnly] = useState(true);
+  const [uploadCode, setUploadCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [uploaded, setUploaded] = useState<AudiobookCatalogDTO | null>(null);
@@ -107,6 +109,10 @@ export default function UploadAudiobook() {
       setError('Vul de titel en beschrijving in en kies een audiobestand en omslag.');
       return;
     }
+    if (!localOnly && uploadCode !== UPLOAD_CODE) {
+      setError('Vul de juiste uploadcode in om naar de server te uploaden.');
+      return;
+    }
 
     setBusy(true);
     setError(null);
@@ -127,6 +133,7 @@ export default function UploadAudiobook() {
         await refreshAudiobooks();
       }
       setUploaded(book);
+      setUploadCode('');
     } catch (e) {
       console.warn('Audioboek opslaan mislukt:', e);
       setError(e instanceof Error ? e.message : 'Het audioboek kon niet worden opgeslagen.');
@@ -174,6 +181,7 @@ export default function UploadAudiobook() {
           accessibilityLabel="Alleen op dit toestel bewaren"
           onPress={() => {
             setLocalOnly((value) => !value);
+            setUploadCode('');
             setUploaded(null);
           }}
           className="flex-row items-center gap-3 rounded-[18px] border border-plank-line bg-plank-card p-4 active:opacity-80"
@@ -186,6 +194,22 @@ export default function UploadAudiobook() {
             <T size={12} color={plank.textSoft}>Niet uploaden; alleen beschikbaar op dit toestel.</T>
           </View>
         </Pressable>
+
+        {!localOnly && (
+          <Field
+            label="Uploadcode"
+            value={uploadCode}
+            onChangeText={(value) => {
+              setUploadCode(value.replace(/\D/g, '').slice(0, 4));
+              setError(null);
+              setUploaded(null);
+            }}
+            placeholder="Vul de code in"
+            keyboardType="number-pad"
+            secureTextEntry
+            maxLength={4}
+          />
+        )}
 
         <FileChoice label="Compleet audiobestand" file={audio} onPress={() => chooseFile('audio')} />
         <FileChoice label="Omslagafbeelding" file={cover} onPress={() => chooseFile('cover')} />

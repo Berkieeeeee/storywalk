@@ -5,6 +5,8 @@ import { nieuwLokaalId } from '@/db/additiveEvents';
 import {
   cacheAudiobook,
   clearAudiobookDownloads,
+  deleteAudiobookDownload as deleteAudiobookDownloadRecord,
+  deleteLocalAudiobook as deleteLocalAudiobookRecord,
   getAudiobookDownload,
   getCachedAudiobook,
   getLocalAudiobook,
@@ -81,6 +83,14 @@ export async function createLocalAudiobook(
     );
     throw error;
   }
+}
+
+export async function deleteLocalAudiobook(db: SQLiteDatabase, id: string) {
+  const book = await getLocalAudiobook(db, id);
+  if (!book) return;
+  const folder = book.localAudioUri.slice(0, book.localAudioUri.lastIndexOf('/') + 1);
+  await FileSystem.deleteAsync(folder, { idempotent: true });
+  await deleteLocalAudiobookRecord(db, id);
 }
 
 async function cachedMetadataForStory(db: SQLiteDatabase, code: string) {
@@ -198,4 +208,13 @@ export async function downloadAudiobook(db: SQLiteDatabase, parentId: string, co
 export async function clearDownloadedAudiobooks(db: SQLiteDatabase, parentId: string) {
   const uris = await clearAudiobookDownloads(db, parentId);
   for (const uri of uris) await FileSystem.deleteAsync(uri, { idempotent: true });
+}
+
+export async function deleteDownloadedAudiobook(db: SQLiteDatabase, parentId: string, code: string) {
+  const download = await getAudiobookDownload(db, parentId, code);
+  if (!download) return;
+  if (download.local_file_uri) {
+    await FileSystem.deleteAsync(download.local_file_uri, { idempotent: true });
+  }
+  await deleteAudiobookDownloadRecord(db, parentId, code);
 }
