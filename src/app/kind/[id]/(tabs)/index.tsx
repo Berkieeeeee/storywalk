@@ -1,49 +1,56 @@
 import { router } from 'expo-router';
 import React, { useState } from 'react';
-import { LayoutChangeEvent, Pressable, View } from 'react-native';
+import { LayoutChangeEvent, Pressable, ScrollView, View } from 'react-native';
 import { Path } from 'react-native-svg';
+import { AudiobookCover } from '@/components/AudiobookCover';
 import { Icon } from '@/components/Icon';
-import { Image } from '@/components/NativeWindImage';
 import { Svg } from '@/components/NativeWindSvg';
-import { Avatar, Button, CircleButton, Footprints, Screen, Txt } from '@/components/ui';
-import { images } from '@/data/images';
-import { stories } from '@/data/stories';
-import { useNewStory } from '@/hooks/useNewStory';
+import { Avatar, Button, CircleButton, Footprints, Screen } from '@/components/ui';
+import { Glyph } from '@/components/Glyph';
 import { useReader } from '@/hooks/useReader';
-import { isUnlocked, progressFor, todayKey, useApp } from '@/state/AppState';
+import { useAudiobookAccess } from '@/hooks/useAudiobookAccess';
+import { todayKey, useApp } from '@/state/AppState';
+import { getUnlockedAudiobookIds } from '@/state/audiobookUnlocks';
 import { useChildId } from '@/state/ChildId';
 import { colors } from '@/theme';
 
-// Posities op de kaart, in een raster van 350 x 570.
-const SPOTS = [
-  { x: 110, y: 85, size: 130 },
-  { x: 245, y: 255, size: 130 },
-  { x: 105, y: 440, size: 130 },
-];
-const PATH = 'M110 85 C110 170 245 160 245 255 C245 350 105 330 105 440';
+const MAP_WIDTH = 350;
+const SPOT_SPACING = 185;
 
 export default function Avonturenpad() {
   const id = useChildId();
-  const { getChild, setActiveStory, restartStory } = useApp();
+  const { getChild, audiobooks, audiobooksLoading, setActiveAudiobook } = useApp();
   const { read } = useReader();
-  const [box, setBox] = useState({ w: 0, h: 0 });
+  const [mapBox, setMapBox] = useState({ width: 0, height: 0 });
   const child = getChild(id);
-  useNewStory(child);
+  const permissions = useAudiobookAccess(child?.id);
   if (!child) return null;
 
+  const books =
+    permissions.loading || permissions.error || audiobooksLoading
+      ? []
+      : audiobooks.filter((book) => !permissions.blockedIds.has(book.id));
+  const completedIds = new Set(Object.entries(child.progress).filter(([, progress]) => progress.done).map(([bookId]) => bookId));
+  const unlockedIds = getUnlockedAudiobookIds(audiobooks, permissions.blockedIds, completedIds);
+  const mapHeight = books.length < 2 ? 570 : 170 + (books.length - 1) * SPOT_SPACING;
+  const spots = books.map((_, i) => ({
+    x: i % 2 === 0 ? 110 : 245,
+    y: books.length < 2 ? mapHeight / 2 : 85 + i * SPOT_SPACING,
+    size: 130,
+  }));
+  const path = spots.map((spot, i) => `${i === 0 ? 'M' : 'L'}${spot.x} ${spot.y}`).join(' ');
   const today = child.days[todayKey()] ?? 0;
   const feet = Math.min(5, Math.floor((today / child.settings.dailyGoal) * 5));
-  const sx = box.w / 350;
-  const sy = box.h / 570;
+  const activeBook =
+    books.find((book) => book.id === child.activeStoryId && unlockedIds.has(book.id)) ??
+    books.find((book) => unlockedIds.has(book.id));
+  const mapWidth = Math.min(mapBox.width, MAP_WIDTH);
+  const scale = mapWidth / MAP_WIDTH;
+  const viewportHeight = mapBox.height;
 
-  const choose = (storyId: string) => {
-    const p = progressFor(child, storyId);
-    if (p.done) restartStory(child.id, storyId);
-    else setActiveStory(child.id, storyId);
-    read(stories.find((s) => s.id === storyId)!.title);
-  };
-
-  const onLayout = (e: LayoutChangeEvent) => setBox({ w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height });
+  const choose = (bookId: string) => setActiveAudiobook(child.id, bookId);
+  const onLayout = (e: LayoutChangeEvent) =>
+    setMapBox({ width: e.nativeEvent.layout.width, height: e.nativeEvent.layout.height });
 
   return (
     <Screen edges={['top']}>
@@ -53,87 +60,119 @@ export default function Avonturenpad() {
         </Pressable>
         <Footprints filled={feet} />
         <CircleButton
-          icon="speaker"
+          icon="reader"
           label="Voorlezen"
           onPress={() =>
             read(
-              `Hoi ${child.name}! Je hebt vandaag ${today} stapjes gezet. Kies een verhaal, en tik op Ga lopen.`,
+              books.length
+                ? `Hoi ${child.name}! Kies een luisterboek en tik op Luister verder.`
+                : audiobooks.length
+                  ? `Hoi ${child.name}! Vraag een ouder om een luisterboek toe te staan.`
+                  : `Hoi ${child.name}! Er staan nog geen luisterboeken klaar.`,
             )
           }
         />
       </View>
 
-      <View className="flex-1" onLayout={onLayout}>
-        {box.w > 0 && (
-          <>
-            <Svg width={box.w} height={box.h} viewBox="0 0 350 570" preserveAspectRatio="none" className="absolute inset-0">
-              <Path d={PATH} stroke={colors.dash} strokeWidth={10} strokeLinecap="round" strokeDasharray="2 18" fill="none" />
-            </Svg>
-            {stories.map((story, i) => {
-              const spot = SPOTS[i % SPOTS.length];
-              const size = Math.min(spot.size * sx, spot.size * sy * 1.2);
-              const unlocked = isUnlocked(child, story);
-              const p = progressFor(child, story.id);
-              const active = child.activeStoryId === story.id;
-              const left = spot.x * sx - size / 2;
-              const top = spot.y * sy - size / 2;
-              return (
-                <Pressable
-                  key={story.id}
-                  disabled={!unlocked}
-                  accessibilityRole="button"
-                  accessibilityLabel={unlocked ? story.title : `${story.title}, op slot`}
-                  onPress={() => choose(story.id)}
-                  className="absolute"
-                  style={{ left, top, width: size, height: size }}
-                >
-                  <Image
-                    source={images[story.cover]}
-                    style={{ width: size, height: size, borderRadius: size / 2, borderWidth: active ? 6 : 5, borderColor: active ? colors.orange : colors.card }}
-                    contentFit="cover"
-                  />
-                  {!unlocked && <View className="absolute inset-0 rounded-full bg-[#FBF4E8]/[0.55]" />}
-                  {active && unlocked && (
-                    <View className="absolute -left-3 -bottom-1">
-                      <Avatar avatar={child.avatar} size={52} border={colors.cream} />
-                    </View>
-                  )}
-                  <View className={`absolute -right-0.5 -bottom-0.5 h-[42px] min-w-[42px] items-center justify-center rounded-full border-[3px] border-cream px-1.5 ${p.done ? 'bg-green' : 'bg-card'}`}>
-                    {p.done ? (
-                      <Icon name="check" size={20} color={colors.white} />
-                    ) : !unlocked ? (
-                      <Icon name="lock" size={20} />
-                    ) : (
-                      <Txt variant="label" className="text-sm">
-                        {p.chapter + 1}/{story.chapters.length}
-                      </Txt>
+      <View className="relative flex-1" onLayout={onLayout}>
+        {mapBox.width > 0 && (
+          <ScrollView
+            className="absolute bottom-0 self-center"
+            style={{ width: mapWidth, height: viewportHeight }}
+            contentContainerStyle={{ paddingBottom: 80 }}
+            showsVerticalScrollIndicator={false}
+          >
+            <View className="relative w-full" style={{ height: mapHeight * scale }}>
+              <Svg
+                width={mapWidth}
+                height={mapHeight * scale}
+                viewBox={`0 0 ${MAP_WIDTH} ${mapHeight}`}
+                preserveAspectRatio="none"
+                className="absolute inset-0"
+              >
+                <Path d={path} stroke={colors.dash} strokeWidth={10} strokeLinecap="round" strokeDasharray="2 18" fill="none" />
+              </Svg>
+              {books.map((book, i) => {
+                const spot = spots[i];
+                const size = spot.size * scale;
+                const unlocked = unlockedIds.has(book.id);
+                const selected = activeBook?.id === book.id;
+                const left = spot.x * scale - size / 2;
+                const top = spot.y * scale - size / 2;
+                const coverStyle = {
+                  width: size,
+                  height: size,
+                  borderRadius: size / 2,
+                  borderWidth: selected ? 6 : 5,
+                  borderColor: selected ? colors.orange : colors.card,
+                  opacity: unlocked ? 1 : 0.4,
+                };
+                return (
+                  <Pressable
+                    key={book.id}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${book.title}${unlocked ? '' : ', nog vergrendeld'}${selected ? ', geselecteerd' : ''}`}
+                    onPress={() => choose(book.id)}
+                    disabled={!unlocked}
+                    className="absolute"
+                    style={{ left, top, width: size, height: size }}
+                  >
+                    <AudiobookCover
+                      book={book}
+                      className="rounded-full"
+                      placeholderClassName="bg-[#F5DCC3]"
+                      style={coverStyle}
+                      imageStyle={coverStyle}
+                      iconSize={size * 0.4}
+                    />
+                    {selected && (
+                      <View className="absolute -left-3 -bottom-1">
+                        <Avatar avatar={child.avatar} size={52} border={colors.cream} />
+                      </View>
                     )}
-                  </View>
-                  {!unlocked && (
-                    <View className="absolute -top-3.5 self-center flex-row items-center gap-1 rounded-[14px] bg-greenSoft px-2.5 py-1">
-                      <Icon name="foot" size={16} color={colors.greenDark} />
-                      <Txt variant="label" color={colors.greenDark} className="text-[13px]">
-                        nog {story.unlockAt - child.totalSteps}
-                      </Txt>
+                    <View
+                      className="absolute -right-0.5 -bottom-0.5 h-[42px] min-w-[42px] items-center justify-center rounded-full border-[3px] border-cream bg-card px-1.5"
+                      style={{ opacity: unlocked ? 1 : 0.4 }}
+                    >
+                      <Icon name="play" size={18} />
                     </View>
-                  )}
-                </Pressable>
-              );
-            })}
-          </>
+                  </Pressable>
+                );
+              })}
+              {books.length === 0 && (
+                <View className="absolute inset-0 items-center justify-center">
+                  <View className="rounded-3xl bg-card px-5 py-4">
+                    <Glyph name="book-open-22" size={38} />
+                  </View>
+                </View>
+              )}
+            </View>
+          </ScrollView>
         )}
+        <View className="absolute bottom-0 left-0 right-0" style={{ zIndex: 1 }}>
+          <Button
+            size="lg"
+            icon="speaker"
+            label={
+              permissions.loading || audiobooksLoading
+                ? 'Boeken laden…'
+                : permissions.error
+                  ? 'Boeken niet beschikbaar'
+                  : activeBook
+                    ? 'Luister verder'
+                    : audiobooks.length
+                      ? 'Vraag een ouder'
+                      : 'Geen luisterboeken'
+            }
+            disabled={!activeBook || permissions.loading || audiobooksLoading || !!permissions.error}
+            onPress={() => {
+              if (!activeBook) return;
+              choose(activeBook.id);
+              router.push({ pathname: '/kind/[id]/luisteren', params: { id: child.id, bookId: activeBook.id } });
+            }}
+          />
+        </View>
       </View>
-
-      <Button
-        size="lg"
-        icon="feet"
-        label="Ga lopen"
-        onPress={() => {
-          const active = progressFor(child, child.activeStoryId);
-          if (active.done) restartStory(child.id, child.activeStoryId);
-          router.push({ pathname: '/kind/[id]/lopen', params: { id: child.id } });
-        }}
-      />
     </Screen>
   );
 }

@@ -1,14 +1,13 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import React, { useState } from 'react';
-import { Pressable, ScrollView, Switch, TextInput, View } from 'react-native';
+import { Pressable, ScrollView, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { confirm, notify, ParentGate, ParentHeader } from '@/components/ouder';
 import { PillButton, T } from '@/components/plank';
 import { Avatar } from '@/components/ui';
 import { avatars, AvatarKey } from '@/data/images';
-import { stories } from '@/data/stories';
 import { AccountError } from '@/state/accounts';
-import { Child, isUnlocked, progressFor, useApp } from '@/state/AppState';
+import { Child, useApp } from '@/state/AppState';
 import { plank } from '@/theme';
 
 const errorText = (e: unknown) => (e instanceof AccountError ? e.message : 'Er ging iets mis. Probeer het opnieuw.');
@@ -34,7 +33,7 @@ export default function Kindaccount() {
 }
 
 function ChildSettings({ child }: { child: Child }) {
-  const { updateProfile, updateSettings } = useApp();
+  const { audiobooks, updateProfile } = useApp();
   const [name, setName] = useState(child.name);
 
   const saveName = () => {
@@ -50,40 +49,25 @@ function ChildSettings({ child }: { child: Child }) {
         <AvatarChoice value={child.avatar} onChange={(avatar) => updateProfile(child.id, { avatar })} />
       </Card>
 
-      <Card title="Opdrachten in het verhaal">
-        <Toggle
-          label="Balansopdrachten"
-          hint="Op één been staan, sluipen"
-          value={child.settings.balanceTasks}
-          onChange={(balanceTasks) => updateSettings(child.id, { balanceTasks })}
-        />
-        <Toggle
-          label="Snelle opdrachten"
-          hint="Even vlug lopen"
-          value={child.settings.fastTasks}
-          onChange={(fastTasks) => updateSettings(child.id, { fastTasks })}
-        />
-      </Card>
-
       <Card title="Verhalen">
-        {stories.map((s) => {
-          const p = progressFor(child, s.id);
+        {audiobooks.map((book) => {
           return (
-            <View key={s.id} className="flex-row justify-between gap-2.5">
+            <View key={book.id} className="flex-row justify-between gap-2.5">
               <T size={14} weight="bold">
-                {s.title}
+                {book.title}
               </T>
               <T size={13} color={plank.accent}>
-                {p.done ? 'Uitgeluisterd' : isUnlocked(child, s) ? `Hoofdstuk ${p.chapter + 1} van ${s.chapters.length}` : `Opent bij ${s.unlockAt} stappen`}
+                Compleet luisterboek
               </T>
             </View>
           );
         })}
+        {audiobooks.length === 0 && <T size={13}>Er staan nog geen luisterboeken in de catalogus.</T>}
       </Card>
 
       <Card title="Stapmeter">
         <T size={14}>
-          {child.name} heeft in totaal {child.totalSteps} stapjes gezet. De stappenteller van de telefoon telt alleen terwijl StoryWalk openstaat, niet op de achtergrond.
+          {child.name} heeft in totaal {child.totalSteps} stapjes gezet. Stapjes worden bijgehouden tijdens een actieve luistersessie in StoryWalk.
         </T>
       </Card>
 
@@ -224,20 +208,6 @@ function AvatarChoice({ value, onChange }: { value: AvatarKey; onChange: (v: Ava
           </T>
         </Pressable>
       ))}
-    </View>
-  );
-}
-
-function Toggle({ label, hint, value, onChange }: { label: string; hint: string; value: boolean; onChange: (v: boolean) => void }) {
-  return (
-    <View className="flex-row items-center gap-2.5">
-      <View className="flex-1">
-        <T size={15} weight="bold">
-          {label}
-        </T>
-        <T size={12}>{hint}</T>
-      </View>
-      <Switch accessibilityLabel={label} value={value} onValueChange={onChange} trackColor={{ true: plank.accent, false: '#CDBFA8' }} thumbColor="#FFFFFF" />
     </View>
   );
 }

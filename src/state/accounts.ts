@@ -5,6 +5,11 @@ import { supabase } from './supabase';
 
 // Ouderaccounts lopen via Supabase Auth: e-mailadres en wachtwoord. Appgegevens lopen via de
 // StoryWalk-backend; de frontend gebruikt Supabase hier alleen voor authenticatie.
+import { ApiError, requestApi } from './api';
+import { supabase } from './supabase';
+
+// Ouderaccounts lopen via Supabase Auth: e-mailadres en wachtwoord. De migraties maken het
+// ouderprofiel; de app synchroniseert accountdata uitsluitend via de NestJS API.
 
 /** `id` is de id van de Supabase-gebruiker. */
 export type Account = { id: string; email: string; parentName: string };
@@ -139,5 +144,9 @@ export async function removeAccount() {
       throw new AccountError(OFFLINE);
     }
     throw new AccountError('Het account kon niet worden verwijderd. Probeer het opnieuw.');
+    await requestApi<void>('/sync', { method: 'POST', body: JSON.stringify({ action: 'delete-account' }) });
+  } catch (error) {
+    if (error instanceof ApiError) throw new AccountError(error.offline ? OFFLINE : error.message);
+    throw error;
   }
 }

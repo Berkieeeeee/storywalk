@@ -14,7 +14,7 @@ export default function KindKiezen() {
   return (
     <Screen className="gap-[26px]">
       <View className="mt-5 flex-row items-center gap-3.5">
-        <CircleButton icon="speaker" label="Lees de vraag voor" size={64} bg={colors.clay} color={colors.white} onPress={() => read('Wie gaat er lopen?')} />
+        <CircleButton icon="reader" label="Lees de vraag voor" size={64} bg={colors.clay} color={colors.white} onPress={() => read('Wie gaat er lopen?')} />
         <Txt variant="title" className="flex-1">
           Wie gaat er lopen?
         </Txt>

@@ -14,6 +14,8 @@ export type ImageKey = keyof typeof images;
 // 3D-modellen voor de beloningen.
 export const modelFiles = {
   vos: require('../../assets/models/foxpacked.glb'),
+  spookkat: require('../../assets/models/cute_spooky_cat.glb'),
+  mokka: require('../../assets/models/cute_mocha_cat_3.glb'),
 } as const;
 
 export const avatars = {

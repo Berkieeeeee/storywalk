@@ -1,18 +1,45 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
-import { ImageKey, images } from '@/data/images';
-import { setStories, Story, TaskType } from '@/data/stories';
-import { AUDIOBOEKEN } from './audioboeken';
+import { Platform } from 'react-native';
 import { MIGRATIONS } from './migrations';
+import { withSerializedTransaction } from './transactions';
 
 /**
  * De database op de telefoon (SQLite). Draait bij het opstarten, voordat de app iets toont
- * (zie src/app/_layout.tsx): de opbouw bijwerken, de audioboeken bijwerken en ze inlezen.
+ * (zie src/app/_layout.tsx): migraties uitvoeren, tabellen herstellen en oude gebundelde verhaaldata opruimen.
  */
 export async function prepareLocalDatabase(db: SQLiteDatabase) {
+  // Is de database bezet ('database is locked'), probeer het dan nog een paar keer. Dat gebeurt tijdens
+  // het ontwikkelen na herladen: de verbinding van de vorige versie van de app wordt pas iets later
+  // gesloten, soms midden in het schrijven. Elke stap hieronder kan veilig opnieuw: een mislukte
+  // migratie wordt teruggedraaid, en herstellen en opruimen geven steeds hetzelfde resultaat.
+  // Opnieuw proberen moet hier gebeuren: mislukt dit, dan onthoudt SQLiteProvider die fout en
+  // probeert hij het zelf pas weer na een volledige herstart van de app.
+  for (let poging = 1; ; poging++) {
+    try {
+      return await prepare(db);
+    } catch (e) {
+      if (!isBezet(e)) throw e;
+      if (poging === POGINGEN) {
+        throw new Error('De database op de telefoon is bezet. Sluit de app helemaal af (ook uit de app-switcher) en open hem opnieuw.');
+      }
+      await new Promise((r) => setTimeout(r, 500 * poging));
+    }
+  }
+}
+
+const POGINGEN = 3;
+const isBezet = (e: unknown) => e instanceof Error && /database is locked|SQLITE_BUSY/i.test(e.message);
+
+async function prepare(db: SQLiteDatabase) {
+  // Wacht tot 2 seconden als een andere verbinding de database even vasthoudt.
+  await db.execAsync('PRAGMA busy_timeout = 2000');
+  // Met WAL zitten lezen en schrijven elkaar niet in de weg (aanbevolen door expo-sqlite). In de
+  // browser kan het niet; daar zorgt de web lock in LocalDatabase.tsx dat er maar één verbinding is.
+  if (Platform.OS !== 'web') await db.execAsync('PRAGMA journal_mode = WAL');
   await db.execAsync('PRAGMA foreign_keys = ON');
   await migrate(db);
-  await updateAudiobooks(db);
-  setStories(await loadStories(db));
+  await repairLocalSchema(db);
+  await clearLegacyStoryData(db);
 }
 
 /** Voert de migraties uit die op dit toestel nog niet zijn gedraaid. `user_version` telt hoeveel dat er zijn. */
@@ -24,63 +51,53 @@ async function migrate(db: SQLiteDatabase) {
     console.warn(`De database op dit toestel heeft ${done} migraties, deze versie van de app kent er ${MIGRATIONS.length}.`);
   }
   for (let i = done; i < MIGRATIONS.length; i++) {
-    await db.withTransactionAsync(async () => {
+    await withSerializedTransaction(db, async () => {
       await db.execAsync(MIGRATIONS[i]);
       await db.execAsync(`PRAGMA user_version = ${i + 1}`);
     });
   }
 }
 
-/** Zet de audioboeken uit audioboeken.ts in de database, als die lijst is veranderd sinds de vorige keer. */
-async function updateAudiobooks(db: SQLiteDatabase) {
-  const stored = await db.getFirstAsync<{ waarde: string }>("SELECT waarde FROM meta WHERE sleutel = 'audioboeken'");
-  if (stored?.waarde === AUDIOBOEKEN) return;
-  await db.withTransactionAsync(async () => {
-    await db.execAsync('DELETE FROM hoofdstuk; DELETE FROM audioboek;');
-    await db.execAsync(AUDIOBOEKEN);
-    await db.runAsync("INSERT OR REPLACE INTO meta (sleutel, waarde) VALUES ('audioboeken', ?)", AUDIOBOEKEN);
+/** Expo Go keeps this file across branches, so its version can outlive its actual table schema. */
+async function repairLocalSchema(db: SQLiteDatabase) {
+  await withSerializedTransaction(db, async () => {
+    for (const migration of MIGRATIONS.slice(3, 6)) {
+      const idempotent = migration
+        .replace(/\bCREATE TABLE\b/g, 'CREATE TABLE IF NOT EXISTS')
+        .replace(/\bCREATE UNIQUE INDEX\b/g, 'CREATE UNIQUE INDEX IF NOT EXISTS')
+        .replace(/\bCREATE INDEX\b/g, 'CREATE INDEX IF NOT EXISTS');
+      await db.execAsync(idempotent);
+    }
+    const cacheColumns = await db.getAllAsync<{ name: string }>('PRAGMA table_info(sync_cache)');
+    if (!cacheColumns.some((column) => column.name === 'remote_initialized')) {
+      await db.execAsync(
+        'ALTER TABLE sync_cache ADD COLUMN remote_initialized INTEGER NOT NULL DEFAULT 1 CHECK (remote_initialized IN (0, 1))',
+      );
+    }
   });
 }
 
-type BookRow = { code: string; titel: string; omslag: string; sticker: string; open_bij_stappen: number };
-type ChapterRow = {
-  boek: string;
-  titel: string;
-  stappen: number;
-  tekst: string;
-  opdracht: TaskType | null;
-  opdracht_titel: string | null;
-  opdracht_uitleg: string | null;
-};
-
-const isImageKey = (key: string): key is ImageKey => Object.keys(images).includes(key);
-
-/** De audioboeken uit de database, in de vorm die de rest van de app gebruikt (zie Story in src/data/stories.ts). */
-export async function loadStories(db: SQLiteDatabase): Promise<Story[]> {
-  const books = await db.getAllAsync<BookRow>('SELECT code, titel, omslag, sticker, open_bij_stappen FROM audioboek ORDER BY volgorde, code');
-  const chapters = await db.getAllAsync<ChapterRow>(
-    'SELECT boek, titel, stappen, tekst, opdracht, opdracht_titel, opdracht_uitleg FROM hoofdstuk ORDER BY boek, nummer',
-  );
-  // Fouten in audioboeken.ts komen zo meteen bij het opstarten aan het licht, met een duidelijke melding.
-  if (books.length === 0) throw new Error('Er staat geen enkel audioboek in src/db/audioboeken.ts.');
-  return books.map((book) => {
-    const { code, omslag, sticker } = book;
-    if (!isImageKey(omslag)) throw new Error(`Audioboek '${code}': omslag '${omslag}' staat niet in src/data/images.ts.`);
-    if (!isImageKey(sticker)) throw new Error(`Audioboek '${code}': sticker '${sticker}' staat niet in src/data/images.ts.`);
-    const own = chapters.filter((c) => c.boek === code);
-    if (own.length === 0) throw new Error(`Audioboek '${code}' heeft geen hoofdstukken.`);
-    return {
-      id: code,
-      title: book.titel,
-      cover: omslag,
-      sticker,
-      unlockAt: book.open_bij_stappen,
-      chapters: own.map((c) => ({
-        title: c.titel,
-        steps: c.stappen,
-        text: c.tekst,
-        ...(c.opdracht && { task: { type: c.opdracht, title: c.opdracht_titel ?? '', instruction: c.opdracht_uitleg ?? '' } }),
-      })),
-    };
+async function clearLegacyStoryData(db: SQLiteDatabase) {
+  const legacyTables = [
+    'hoofdstuk',
+    'audioboek',
+    'meta',
+    'voortgang',
+    'local_audiobook_progress',
+    'local_child_audiobook_unlocks',
+    'local_child_audiobook_goals',
+    'local_child_rewards',
+    'local_rewards',
+    'downloaded_audiobooks',
+    'local_audiobooks',
+  ];
+  await withSerializedTransaction(db, async () => {
+    for (const table of legacyTables) {
+      const exists = await db.getFirstAsync<{ name: string }>(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?",
+        table,
+      );
+      if (exists) await db.runAsync(`DELETE FROM ${table}`);
+    }
   });
 }

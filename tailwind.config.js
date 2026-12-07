@@ -2,6 +2,9 @@
 module.exports = {
   content: ['./src/**/*.{js,jsx,ts,tsx}'],
   presets: [require('nativewind/preset')],
+  // De app heeft geen donkere modus. Met 'media' (de standaard) gooit NativeWind in de browser tijdens
+  // het ontwikkelen de fout "Cannot manually set color scheme, as dark mode is type 'media'".
+  darkMode: 'class',
   theme: {
     extend: {
       colors: {

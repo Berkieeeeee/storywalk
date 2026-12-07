@@ -1,6 +1,6 @@
 # StoryWalk
 
-StoryWalk is een app voor kinderen van 6 tot 8 jaar die opnieuw leren lopen of hun conditie opbouwen. Het kind luistert naar een verhaal over Pip de vos, en het verhaal gaat pas verder als het kind stapjes zet. Onderweg zitten kleine opdrachten, zoals op één been staan, en na elk verhaal krijgt het kind een sticker. Ouders maken een account, en beheren alles achter een pincode.
+StoryWalk is een app waarin kinderen complete luisterboeken uit een live catalogus kunnen kiezen en afspelen. Ouders beheren het account en kunnen audioboeken uploaden. De luisterpositie wordt lokaal bewaard en met het account gesynchroniseerd.
 
 Gebouwd met Expo SDK 58, Expo Router en TypeScript.
 
@@ -12,17 +12,13 @@ cp .env.example .env      # en vul de Supabase-gegevens in, zie Database
 npx expo start
 ```
 
-Open de app daarna in Expo Go of in een development build. In de browser (`w`) werkt alles behalve de stappenteller; daar kun je met de knop "+ 20 stapjes (test)" lopen nadoen.
-
-De stappenteller (`Pedometer` uit `expo-sensors`) werkt op Android **niet in Expo Go**. Maak daarvoor een development build:
+Open de app daarna in Expo Go, een development build of de browser (`w`). Afspelen en uploaden vereisen een bereikbare backend.
 
 ```bash
 npx expo run:android      # lokaal, met Android Studio
 # of in de cloud
 npx eas-cli@latest build --profile development --platform android
 ```
-
-Op iOS werkt de stappenteller in Expo Go op een echte iPhone (niet in de simulator). Zet de iPhone niet op stil, anders hoor je de voorleesstem niet.
 
 Na het wijzigen van `babel.config.js`, `metro.config.js` of `tailwind.config.js` start je Metro opnieuw met `npx expo start -c`.
 
@@ -53,17 +49,36 @@ De derde groep wordt niet met de hand bijgehouden: elk scherm dat niet in de eer
 **Opnieuw beginnen bij in- en uitloggen.** Inloggen, uitloggen, een verlopen login en een onbekend adres komen allemaal uit op het beginscherm (`src/app/index.tsx`). Dat wist de navigatiegeschiedenis, zodat 'terug' nooit naar een scherm van daarvoor gaat. Kindschermen (`/kind/[id]/...`) controleren daarnaast of het kind bij het ingelogde account hoort.
 
 **Ouderomgeving.**
-- Zit achter de pincode, en gaat weer op slot zodra je haar verlaat (ook om een verhaal te starten) of zodra de app naar de achtergrond gaat.
+- Zit achter de pincode, en gaat weer op slot zodra je haar verlaat of zodra de app naar de achtergrond gaat.
 - Uitzondering: een systeemvenster dat de app zelf opent, zoals de vraag om de locatie (`allowSystemDialog` in `src/state/AppState.tsx`). Op Android telt zo'n venster als 'naar de achtergrond', en anders zou de ouderomgeving midden in de vraag op slot gaan. Is de app tijdens zo'n venster langer dan een minuut weg, dan gaat ze bij terugkomst alsnog op slot.
 - Na elke 5 foute pincodes volgt een wachttijd: 30 seconden, dan steeds twee keer zo lang, tot 15 minuten. Die wachttijd blijft staan als je het scherm verlaat of de app afsluit.
 - Voor de oudercode wijzigen is de huidige oudercode nodig, voor het account verwijderen het wachtwoord.
 
 **Op het toestel.** De login (de tokens van Supabase) en de pincode staan in de beveiligde opslag van de telefoon (`expo-secure-store`, zie `authStorage` in `src/state/storage.ts`). iOS bewaart die opslag ook als de app wordt verwijderd. Daarom wist de app bij de eerste start na installeren een achtergebleven login: wie de app verwijdert, is uitgelogd, en kan zo ook de wachttijd na foute pincodes niet omzeilen. In de browser bestaat de beveiligde opslag niet; daar staan ze in gewone opslag. De browser is alleen om te ontwikkelen (zie TestFlight).
 
-**In de database.** Row Level Security staat aan op elke tabel. Het migratiescript laat op de tabellen van de app alleen zijn eigen regels staan; regels die met de hand zijn gemaakt worden verwijderd, omdat één ruime regel de rest zou tenietdoen. De app gebruikt alleen de publishable key.
+**In de database.** Row Level Security staat aan op de tabellen met accountgegevens. De app gebruikt alleen de Supabase publishable key voor Supabase Auth. Accountgegevens gaan via de NestJS-backend met het Supabase access token; de app schrijft ze niet rechtstreeks naar Supabase en bevat nooit een service-role key of Azure-sleutel.
 
 ## Database
 
+De app gebruikt [Supabase](https://supabase.com). Eenmalig instellen:
+
+1. Zet in `.env` de project-URL en de **publishable key** (Supabase → Project Settings → API Keys), plus `EXPO_PUBLIC_BACKEND_URL` met de basis-URL van de NestJS-backend. API-paden bevatten zelf al `/api`. Gebruik nooit een secret/service-role key in de app. `.env` staat niet in git; deel de waarden zelf met je team.
+2. Voer in Supabase SQL Editor de migraties in volgorde uit: `20261113120000_koppeling_app.sql`, `20261125120000_backend_sync.sql`, `20261126093000_playback_position_backend_sync.sql` en `20261127000000_use_audiobook_uuids.sql`. Ze zetten de login en het UUID-datamodel op, plus de beveiligde synchronisatie van app- en luisterpositiegegevens.
+3. Start Expo opnieuw (`npx expo start -c`), zodat de waarden uit `.env` worden ingelezen.
+
+| Tabel | Wat erin staat |
+| --- | --- |
+| `parents` | ouderprofiel gekoppeld aan dezelfde UUID als Supabase Auth; de PIN blijft op het toestel en wordt niet als platte tekst gesynchroniseerd |
+| `children` | UUID-profielen met ouder en naam; sommige oudere gameplaykolommen blijven voor databasecompatibiliteit |
+| `audiobooks` | live catalogusmetadata met een servergegenereerde UUID |
+| `audiobook_progress` | playbackpositie per kind en boek |
+| `child_listening_days` | dagelijkse luistertijd |
+| `child_step_days`, `child_audiobook_goals`, `rewards`, `child_rewards` | legacy-tabellen die voor compatibiliteit behouden blijven |
+| `parents.app_state` | versie-gecontroleerde app-snapshot voor velden die niet in het oorspronkelijke schema stonden |
+
+De legacy-tabellen `account`, `ouderlijk_toezicht` en de overige tabellen blijven staan voor compatibiliteit met bestaande deployments; de nieuwe app gebruikt ze niet meer voor synchronisatie.
+
+Appgegevens en luisterposities synchroniseren via de NestJS API (`POST /api/sync`); de app-client roept geen Supabase-tabellen rechtstreeks aan. Stuur bij iedere API-aanvraag het Supabase access token als `Authorization: Bearer <token>`. De API gebruikt beveiligde databasefuncties om gegevens op te halen, samen te voegen of op te slaan. De app-toestand gebruikt een revisie-gecontroleerde merge; luisterposities worden per kind en boek op tijdstempel samengevoegd. Op het toestel bewaart SQLite de offline kopie. Bij verbindingsfouten blijven wijzigingen lokaal bewaard en worden ze bij een volgende poging verstuurd; markeer wijzigingen pas als gesynchroniseerd nadat de API de merge heeft bevestigd. Accountverwijdering loopt ook via `POST /api/sync` (`action: "delete-account"`). Inloggen zelf blijft via Supabase Auth lopen.
 De productieomgeving gebruikt het UUID-schema met `parents`, `children`, `child_step_days`, `child_audiobook_goals`, `child_audiobook_unlocks`, `child_listening_days`, `rewards` en `child_rewards`. De frontend meldt zich aan bij Supabase Auth, maar haalt accountgegevens en beloningen via de NestJS-backend op. De service-role-key blijft uitsluitend op de server.
 
 **Belangrijk:** `20261113120000_koppeling_app.sql` en `20261203120000_punten_en_beloningen.sql` zijn legacy-migraties voor het oude `account`-schema. Voer die niet uit op de huidige database. De eerdere fout `relation "public.account" does not exist` komt doordat die migratie niet bij het live schema hoort. Gebruik alleen de nieuwe UUID-migratie nadat die eerst in een testproject is gecontroleerd:
@@ -91,7 +106,7 @@ Bouw je de app met EAS Build, dan gaat `.env` niet mee, omdat dat bestand niet i
 - environment `production`;
 - zichtbaarheid Plain text of Sensitive, niet Secret: een geheime variabele kan niet in de app terechtkomen.
 
-Geef het buildprofiel in `eas.json` `"environment": "production"`. Bouw je zelf met Xcode, dan leest Metro `.env` gewoon in.
+Geef het buildprofiel in `eas.json` `"environment": "production"`. Bouw je zelf met Xcode, dan leest Metro `.env` gewoon in. Stel ook `EXPO_PUBLIC_BACKEND_URL` in voor de NestJS API.
 
 ## Styling
 
@@ -107,6 +122,11 @@ De schermen gebruiken NativeWind 4 met Tailwind CSS 3. Gebruik `className`-utili
 | Requirement | Waar |
 | --- | --- |
 | Accountsysteem | `src/app/registreren.tsx` en `src/app/inloggen.tsx`: ouder registreert met naam, e-mailadres en wachtwoord, maakt daarna een eerste kindprofiel (`src/app/eerste-kind.tsx`) en kiest een pincode (`src/app/pincode.tsx`), en logt daarna in en uit. Accounts lopen via Supabase Auth (`src/state/accounts.ts`, zie Database) |
+| Ouderlijk toezicht | De ouderomgeving (`src/app/ouder/(tabs)/`) bevat Vandaag, de live luisterboekcatalogus, Locatie en accountinstellingen. Ouders beheren profielen via `src/app/ouder/kind.tsx` en hun account via `src/app/ouder/toezicht.tsx`. |
+| Kindportaal | `src/app/kind/[id]/(tabs)/` toont de live luisterboeken en 3D-schatten. |
+| Audioboeken afspelen | `src/app/kind/[id]/luisteren.tsx` speelt één compleet audiobestand af, ondersteunt pauzeren, 15 seconden terug/vooruit en offline downloaden. De luisterpositie wordt in seconden via de NestJS API gesynchroniseerd. |
+| Audioboeken uploaden | `src/app/ouder/(tabs)/upload.tsx` stuurt titel, beschrijving, één compleet audiobestand en omslag naar `POST /api/audiobooks/upload`. De backend maakt de UUID en bepaalt speelduur en bestandsgrootte. Zie `BACKEND_AUDIOBOOK_UPLOAD_HANDOFF.md`. |
+| Live catalogus | De app haalt metadata op via `GET /api/audiobooks` en bewaart de laatste catalogus in SQLite voor offline weergave. Er worden geen audioboeken of verhaalteksten in de app meegeleverd. |
 | Ouderlijk toezicht | 'Voor ouders' en de pincode openen de ouderomgeving (`src/app/ouder/(tabs)/`): Vandaag, Verhalen, Locatie (een kaart, zie Locatie) en het ouderoverzicht met stapjes, luistertijd en dagdoel. Daaronder `src/app/ouder/kind.tsx` (profiel, opdrachten, kinderen toevoegen en verwijderen) en `src/app/ouder/toezicht.tsx` (oudercode wijzigen, luistertijd, privacy, uitloggen en account verwijderen). Afgeschermde schermen en de beveiliging van de ouderomgeving: zie Beveiliging |
 | Gebruiksvriendelijke interface | Een eigen kindportaal (`src/app/kind/[id]/(tabs)/`) met grote plaatjes: het avonturenpad, een stickerboek en de beloningen (3D-modellen/stickers), en een tabbalk met plaatjes in plaats van woorden. Voetjes in plaats van getallen en voorleesknoppen voor kinderen die nog niet lezen |
 | Audioboeken afspelen | `src/app/kind/[id]/luisteren.tsx`: luisterboekspeler met pauze, 15 seconden terug of vooruit en een hoofdstukkenlijst. Voorlezen gaat met `expo-speech` in het Nederlands (`src/hooks/useReader.ts`) |
@@ -124,6 +144,7 @@ Welkom ── Account maken (naam, e-mailadres en wachtwoord) ──┐
                                                                    geen pincode op dit toestel ──> pincode kiezen
                                                                    niets ──> Wie gaat er lopen?
 
+Wie gaat er luisteren? ── kind ──> KINDPORTAAL   tabbalk: Luisterboeken | Schatten
 Wie gaat er lopen? ── kind ──> KINDPORTAAL   tabbalk: Avontuur | Stickers | Beloningen
                    ── Voor ouders ──> pincode ──> OUDEROMGEVING   tabbalk: Vandaag | Verhalen | Locatie | Ouders
                                       pincode vergeten ──> wachtwoord van het account ──> nieuwe pincode
@@ -134,17 +155,20 @@ Kindportaal
   Beloningen   modellen en stickers ontgrendelen met punten
   figuurtje linksboven ──> Wie gaat er lopen?
   genoeg stapjes voor een nieuw verhaal ──> Hoera, een nieuw verhaal!
+  Luisterboeken   live catalogus ──> compleet audioboek luisteren / offline bewaren
+  Schatten        3D-modellen om rond te draaien
+  figuurtje linksboven ──> kind kiezen
 
 Ouderomgeving
-  Vandaag    stapjes en luisterverhaal van het gekozen kind, Luister verder ──> Luisterboek
-  Verhalen   Luisteren ──> Luisterboek
+  Vandaag    luistertijd en geselecteerd luisterboek
+  Verhalen   live catalogus bekijken, uploaden en afspelen
   Locatie    kaart met waar je nu bent, het adres en hoe precies (de route komt nog)
   Ouders     overzicht ──> Kindaccount beheren (ook kind verwijderen) / Ouderlijk toezicht (uitloggen, account verwijderen)
   figuurtje rechtsboven ──> ander kind bekijken
   slotje ──> vergrendelen, terug naar Wie gaat er lopen?
 ```
 
-Wie de ouderomgeving verlaat, moet de volgende keer opnieuw de pincode invullen. Een verhaal dat een ouder vanuit de ouderomgeving start, eindigt daarom in het kindportaal. Welke schermen wie mag zien, staat onder Beveiliging.
+Wie de ouderomgeving verlaat, moet de volgende keer opnieuw de pincode invullen. Welke schermen wie mag zien, staat onder Beveiliging.
 
 ## Structuur
 
@@ -159,26 +183,44 @@ src/
     kind/              kind kiezen
       [id]/(tabs)/     kindportaal: avonturenpad, stickerboek en beloningen
       [id]/            loopmodus, opdracht, beloning, nieuw verhaal, luisterboek
+      [id]/(tabs)/     live luisterboeken en schatten
+      [id]/            complete-audioboekspeler
     ouder/(tabs)/      ouderomgeving: Vandaag, Verhalen, Locatie, ouderoverzicht
     ouder/             kindaccount, ouderlijk toezicht
   components/          knoppen, invulvelden, iconen, tabbalk, pincode, kaart en ouderonderdelen
-  data/                verhalen (vorm en hulpfuncties), illustraties en datums
-  db/                  database op de telefoon (SQLite): audioboeken, stapjes en opbouw (zie Audioboeken)
-  hooks/               stappenteller, voorlezen en locatie
-  state/               app-status, accounts, database, synchronisatie en opslag op het toestel
+  data/                illustraties, datums en tijdsformattering
+  db/                  SQLite-cache, catalogusmetadata, downloadstatus en luisterposities
+  hooks/               voorlezen en locatie
+  state/               app-status, DTO's, accounts, NestJS API, synchronisatie en opslag op het toestel
   theme.ts             kleuren en lettertypes
+modules/storywalk-step-counter/
+                      Expo-module voor native loopstatus en sessiestappen
+plugins/               native manifestconfiguratie voor de Android-loopservice
 supabase/migrations/   tabellen, functies en beveiliging van de database
-supabase/functions/    Edge Functions: tijdelijke links naar de audiobestanden in Azure (zie Audiobestanden in Azure)
+supabase/functions/    bestaande Edge Functions (de app gebruikt voor API-verkeer de NestJS-backend)
 ```
 
-## Audioboeken
+## Audioboekcatalogus
 
-De audioboeken staan in een SQLite-database op de telefoon (`expo-sqlite`), niet in Supabase. Elk toestel heeft een eigen kopie. De inhoud staat in de repo, zodat iedereen boeken kan toevoegen en teksten kan verbeteren via een pull request.
+De backend is de bron van waarheid voor audioboeken. Na inloggen haalt de app de live catalogus op via `GET /api/audiobooks`; SQLite bewaart de laatst opgehaalde metadata zodat de lijst offline zichtbaar blijft. De app bevat geen hard-coded boeken, hoofdstukken of verhaalteksten. Oude gebundelde verhaalrijen worden bij het opstarten uit de legacy-SQLite-tabellen verwijderd. Bij een succesvolle catalogusrefresh worden verwijderde boeken, downloads en luisterposities ook van het toestel verwijderd.
 
 | Bestand | Wat erin staat |
 | --- | --- |
-| `src/db/audioboeken.ts` | de boeken en hun hoofdstukken, als SQL. Hier pas je de inhoud aan |
 | `src/db/migrations.ts` | de opbouw van de database (tabellen) |
+| `src/db/local.ts` | lokale SQLite-migraties en schemaherstel |
+| `src/db/audiobookStore.ts` | metadata-cache, downloadstatus, lokale bestands-URI en luisterpositie (geen SAS-URL of audiobytes) |
+| `src/state/audiobooks.ts` | catalogus verversen, audio streamen en offline downloaden |
+
+**Een boek toevoegen** doe je via de ouderomgeving → Verhalen → Audioboek uploaden. De backend slaat de metadata en bestanden op; bij de volgende catalogusrefresh verschijnt het boek op de apparaten. Verwijderde boeken en hun lokale downloads/luisterposities worden bij een succesvolle refresh opgeruimd.
+
+### Loopdetectie en audio op het vergrendelscherm
+
+Tik op afspelen om de loopdetectie te starten. Het bestaande Expo Audio-luisterboek start zodra lopen wordt gedetecteerd. Wanneer het toestel vijf seconden achtereen stil wordt gemeld, pauzeert het boek; bij een nieuwe loopmelding hervat het op de bestaande positie. De native `CMPedometer`/`TYPE_STEP_COUNTER` sessietelling wordt opgeteld bij de dagstappen. Een handmatige pauze blijft behouden en wordt niet door loopdetectie ongedaan gemaakt.
+
+- **Android:** `modules/storywalk-step-counter` gebruikt Google Play Services Activity Recognition-transities (`WALKING`/`STILL`) voor de loopstatus en Android `Sensor.TYPE_STEP_COUNTER` voor de sessiestappen. Als de stappenteller ontbreekt maar Activity Recognition beschikbaar is, kan de audio nog wel op lopen reageren, maar worden er geen stappen opgeteld. Een foreground service verwerkt die gebeurtenissen en toont de blijvende melding “StoryWalk telt stappen”. De dienst koppelt aan de bestaande Expo Audio MediaSession om afspelen/pauzeren ook te kunnen aansturen als JavaScript niet actief is. Voor Activity Recognition moet de gebruiker fysieke activiteit toestaan; Android kan de melding apart verbergen als meldingen zijn geweigerd. Android-fabrikanten kunnen achtergrondservices alsnog beperken, dus controleer dit op fysieke toestellen en laat batterijgebruik voor StoryWalk op onbeperkt staan als een toestel de dienst agressief stopt.
+- **iPhone:** `CMPedometer` levert stappen en pauze-/hervatevenementen van de gebruiker. De app ververst de sessiestappen bij terugkeer naar de voorgrond. iOS kan de app tijdens achtergrond-audio opschorten en garandeert niet dat Core Motion live callbacks blijven leveren of dat loopstatus op tijd wordt verwerkt terwijl de app is opgeschort. Achtergrond-audio is geen algemene achtergrond-executiegarantie; automatische pauze en hervatting met een vergrendeld scherm zijn daarom best-effort op iOS. Er wordt geen stille audio of andere keep-alive-truc gebruikt.
+
+`expo-audio` is geconfigureerd met `enableBackgroundPlayback: true` en gebruikt de bestaande speler voor lock-screen controls. De native loopmodule, Android-service/receiver en iOS Core Motion-code zijn onderdeel van de app-binary. Na wijzigingen daaraan is een nieuwe EAS development build nodig (en voor een lokale native build opnieuw prebuild/run); een Metro-herstart of reload is niet voldoende. Alleen JavaScript-wijzigingen kunnen via Metro worden geladen. Test Android en iOS afzonderlijk op echte toestellen: de simulator kan achtergrondgedrag en sensoren niet betrouwbaar valideren.
 | `src/db/local.ts` | wat de app bij het opstarten doet |
 | `src/db/stappen.ts` | de stapjes per kind per dag en de retry-veilige outbox voordat ze naar de backend gaan (zie Database) |
 | `src/db/audiobestanden.ts` | welke audiobestanden gedownload zijn, en de luisterpositie (wordt nog niet gebruikt) |
@@ -201,17 +243,35 @@ De vorige inhoud blijft dan staan.
 
 **In de browser** draait SQLite als WebAssembly en bewaart het de database in de opslag van de browser. Die kan maar in één tabblad tegelijk open zijn; in een tweede tabblad meldt de app dat. Na het ophalen van deze wijziging start je Expo opnieuw met `npx expo start -c`, omdat `metro.config.js` is aangepast.
 
-De speelduur in de speler is nu een schatting op basis van het aantal woorden, omdat de voorleesstem geen vaste lengte heeft.
-
 ## Audiobestanden in Azure
 
+Elk audioboek is één compleet audiobestand, zoals een film. De bestanden staan in de private Azure-container `luisterboeken`. De app krijgt nooit een Azure-sleutel. Voor online streamen of een download vraagt de app met het Supabase access token een tijdelijke, alleen-lezen SAS-URL aan bij de NestJS API; daarna streamt of downloadt de app het complete bestand rechtstreeks uit Azure.
+
+```
+app ──POST /api/audiobooks/{id}/download-url──▶ NestJS API ──▶ SAS-URL, 15 minuten geldig
+app ◀──────────────────────────────────────────── Azure Blob Storage ──▶ één compleet audiobestand
+```
+
+**Indeling in Azure.** `audiobooks.storage_path` bevat de volledige blobnaam inclusief extensie, bijvoorbeeld `<uuid>.mp3`. `GET /api/audiobooks` en `GET /api/audiobooks/{id}` geven live catalogusmetadata terug; de app gebruikt de UUID uit `id` voor downloads en playback.
+
+`POST /api/audiobooks/{id}/download-url` controleert de ingelogde ouder en zoekt het boek op in Supabase. De URL is 15 minuten geldig: bewaar hem niet en vraag voor latere playback een verse URL aan. Bewaar bij offline gebruik het audiobestand in de bestandsopslag van de app en alleen de lokale URI, metadata en downloadstatus in SQLite. Bewaar nooit de SAS-URL of Azure-credentials in SQLite. De luisterpositie is in seconden vanaf het begin van het volledige audioboek en wordt met de audiobook-UUID gesynchroniseerd.
+
+Eenmalig instellen:
+1. Maak in Azure de private container `luisterboeken`. Uploads via de app slaan één compleet audiobestand per boek op; `storage_path` bevat de volledige blobnaam en extensie.
+2. Stel de Azure-credentials alleen in op de serveromgeving van de backend. Zet ze nooit in de Expo-app of in SQLite.
+3. Pas de Supabase-migraties voor accountstatus, luisterposities en accountverwijdering toe voordat je de bijbehorende API-routes gebruikt. De backend gebruikt beveiligde RPC-functies; vanwege het legacy-databaseschema schrijft playback-sync intern `0` in de oude hoofdstukindexkolom.
+
+Voor state-sync gebruikt `POST /api/sync` de acties `ping`, `load`, `sync`, `sync-playback` en `delete-account`. Bij `sync` stuurt de app de gecachte remote snapshot als `base` mee; bij netwerkfouten wordt dezelfde `base` en `state` opnieuw verstuurd. Sync playback-posities met `childIds` en `positions` met `childId`, `audiobookId` (UUID), `positionSeconds` en `updatedAt`; de nieuwste tijdstempel wint per kind en audioboek. Audioboekverwijzingen in de accounttoestand gebruiken ook UUID's. Na een geslaagde accountverwijdering wist de app de lokale accountcache.
 De backend kan voor een audioboek een tijdelijke read-only SAS-link maken via `POST /api/audiobooks/:id/download-url`. De Azure-connection-string en service-role-key blijven uitsluitend op de server. Het pad naar een volledig audiobestand staat in `audiobooks.storage_path`; de container is standaard `luisterboeken` en mag niet openbaar zijn.
 
 Het downloaden zelf (`expo-file-system`, bijhouden in de SQLite-tabel `audiobestand`) en het afspelen van de bestanden (`expo-audio`) zijn nog niet gebouwd. Tot dan leest de voorleesstem de teksten voor. De oude Supabase Edge Function `audiobestand-sas-url` hoort bij het legacy-schema en wordt niet door de huidige frontend gebruikt.
 
 ## Locatie
 
-Het Locatie-scherm in de ouderomgeving (`src/app/ouder/(tabs)/locatie.tsx`) laat een kaart zien voor een wandeling samen met het kind. De kaart zelf staat in `src/components/Kaart.tsx` en gebruikt `react-native-maps`: Apple Maps op de iPhone, en Google Maps in de kleuren van het ontwerp op Android. In de browser werkt `react-native-maps` niet; daar staat een ingesloten kaart van OpenStreetMap (`src/components/Kaart.web.tsx`).
+Het Locatie-scherm in de ouderomgeving (`src/app/ouder/(tabs)/locatie.tsx`) laat een kaart zien voor een wandeling samen met het kind. De kaart verschilt per platform, maar doet overal hetzelfde:
+- **iPhone** (`src/components/Kaart.tsx`): Apple Maps, met `react-native-maps`.
+- **Android** (`src/components/Kaart.android.tsx`): een kaart van [OpenFreeMap](https://openfreemap.org) met MapLibre, in een WebView (`react-native-webview`), in de kleuren van het ontwerp. De webpagina zelf staat in `src/components/kaartHtml.ts`. OpenFreeMap is gratis, zonder account of sleutel; Google Maps heeft op Android een API key met betaalaccount nodig.
+- **Browser** (`src/components/Kaart.web.tsx`): een ingesloten kaart van OpenStreetMap.
 
 **Waar je bent.** `useLocatie` (`src/hooks/useLocatie.ts`) vraagt toestemming en volgt de plek van de telefoon met `expo-location`, zo precies als de telefoon kan (GPS, een nieuwe plek bij elke meter). Dat gebeurt alleen zolang het Locatie-scherm open is. De kaart zoomt in op de plek, tekent een cirkel voor hoe precies die is, en schuift mee als je loopt. Schuif je de kaart zelf weg, dan stopt het meeschuiven; de knop rechtsonder zoomt weer in en zet het weer aan. Onder de kaart staan het adres (via de kaartdienst van de telefoon, `useAdres`), de coördinaten, hoe precies de plek is en hoe vers, en een link om de plek in Kaarten te openen.
 
@@ -237,7 +297,7 @@ Wie naar de instellingen gaat, verlaat de app; daarna vraagt de ouderomgeving op
 
 Een punt is `{ latitude, longitude }`. Het blok "Waar wil je naartoe?" uit het ontwerp kan in de plaats komen van het blok onder de kaart in `locatie.tsx`. De kaart wordt dan vanzelf kleiner.
 
-**Expo Go en eigen builds.** In Expo Go werkt de kaart zonder extra instellingen. Voor een eigen build (EAS, TestFlight) heeft Android een Google Maps API key nodig. Zet die bij de plugins in `app.json` als `["react-native-maps", { "androidGoogleMapsApiKey": "..." }]`. Beperk de sleutel in Google Cloud tot de Android-app `nl.storywalk.app`, want hij komt in de app terecht. De iPhone heeft geen sleutel nodig.
+**Expo Go en eigen builds.** De kaart heeft geen sleutels of instellingen nodig, in Expo Go en in een eigen build. Een Android-build van voor de WebView-kaart mist `react-native-webview`; die toont een melding in plaats van de kaart, tot je een nieuwe build maakt. Laadt de kaart op Android niet (geen internet), dan staat dat op de kaart, en laadt de knop rechtsonder hem opnieuw. De bronvermelding (OpenFreeMap, OpenMapTiles, OpenStreetMap) staat rechtsboven en klapt na 5 seconden in tot een (i). Laat hem staan: die vragen ze in ruil voor de gratis kaart.
 
 **In de browser** toont de kaart één speld (`positie`, of anders `bestemming`), geen route en geen cirkel. De ingesloten kaart laadt bij elke nieuwe plek opnieuw, dus hij schuift pas mee als je 25 meter verder bent. Een adres is er in de browser niet, en de plek is op een computer vaak minder precies (via wifi).
 
@@ -265,8 +325,8 @@ Start of herlaad je de app zonder verbinding met Metro, dan lukt dat niet: dan o
 
 ## Privacy
 
-StoryWalk bewaart van een kind de naam, het figuurtje, de stapjes per dag, de luistertijd en de voortgang, en van de ouder de naam, het e-mailadres en een hash van het wachtwoord. Die gegevens staan in Supabase, afgeschermd met Row Level Security, en als kopie op het toestel. Een ouder kan het account met alle gegevens zelf verwijderen onder Ouderlijk toezicht; dan verdwijnen ook de kinderen en de login uit de database. Bij uitloggen wordt de kopie op het toestel gewist zodra alles is verstuurd.
+StoryWalk bewaart van een kind de naam, het figuurtje, de luistertijd en luisterposities, en van de ouder de naam, het e-mailadres en een hash van het wachtwoord. Die gegevens staan in Supabase, afgeschermd met Row Level Security, en als kopie op het toestel. Een ouder kan het account met alle gegevens zelf verwijderen onder Ouderlijk toezicht; dan verdwijnen ook de kinderen en de login uit de database. Bij uitloggen wordt de kopie op het toestel gewist zodra alles is verstuurd.
 
 De pincode en de login staan op het toestel in de beveiligde opslag van de telefoon (`expo-secure-store`). Wie de app verwijdert, is uitgelogd.
 
-De locatie gebruikt de app alleen zolang het Locatie-scherm open is, en ze wordt niet bewaard of naar Supabase gestuurd. Voor het adres gaan de coördinaten naar de kaartdienst van de telefoon (Apple of Google), net als de kaart zelf; in de browser gaan ze naar OpenStreetMap voor de ingesloten kaart.
+De locatie gebruikt de app alleen zolang het Locatie-scherm open is, en ze wordt niet bewaard of naar Supabase gestuurd. Voor het adres gaan de coördinaten naar de kaartdienst van de telefoon (Apple of Google). De kaart haalt de stukken kaart rond de plek op: op de iPhone bij Apple, op Android bij OpenFreeMap, in de browser bij OpenStreetMap.

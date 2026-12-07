@@ -6,6 +6,11 @@ import { newUuid } from '@/data/uuid';
 // en zet hier de dagtotalen neer die van een ander toestel komen.
 //
 // `aantal` is wat deze telefoon weet, `verstuurd` wat door de backend is bevestigd.
+import { enqueueAdditiveEvent, nieuwLokaalId } from './additiveEvents';
+
+// Daily step totals are the local view; pending additive events are stored separately.
+//
+// `verstuurd` tracks the old server baseline so existing unsent totals can be migrated to events.
 
 export type StapRij = { kind_id: string; datum: string; aantal: number };
 export type AdditiveEventRij = {
@@ -25,6 +30,7 @@ const vraagtekens = (n: number) => Array.from({ length: n }, () => '?').join(', 
 export async function telStappen(db: SQLiteDatabase, kindId: string, datum: string, aantal: number) {
   const eventId = newUuid();
   await db.withTransactionAsync(async () => {
+  await enqueueAdditiveEvent(db, kindId, datum, aantal, 'steps', async () => {
     await db.runAsync(
       `INSERT INTO stappen (kind_id, datum, aantal) VALUES (?, ?, ?)
        ON CONFLICT (kind_id, datum) DO UPDATE SET aantal = aantal + excluded.aantal`,
@@ -83,6 +89,10 @@ export async function markAdditiveEventsSynced(db: SQLiteDatabase, eventIds: str
     await db.runAsync(`DELETE FROM additive_outbox WHERE event_id IN (${placeholders})`, eventIds);
   });
 }
+  });
+}
+
+export { nieuwLokaalId };
 
 /** De stapjes per dag van deze kinderen. Een kind zonder stapjes krijgt een leeg object. */
 export async function leesStappen(db: SQLiteDatabase, kindIds: string[]): Promise<Map<string, Dagen>> {
@@ -99,6 +109,18 @@ export async function leesStappen(db: SQLiteDatabase, kindIds: string[]): Promis
 /**
  * Zet de dagtotalen uit de backend neer, bijvoorbeeld die van een ander toestel. Een dag met lokale
  * events die nog niet zijn bevestigd, houdt het eigen aantal totdat de server de deltas accepteert.
+ * Na het versturen: zoveel staat er nu in Supabase. Stapjes die er tijdens het versturen bij zijn
+ * gekomen, blijven als onverstuurd staan en gaan de volgende keer mee.
+ */
+export async function markeerVerstuurd(db: SQLiteDatabase, rows: StapRij[]) {
+  for (const r of rows) {
+    await db.runAsync('UPDATE stappen SET verstuurd = ? WHERE kind_id = ? AND datum = ?', r.aantal, r.kind_id, r.datum);
+  }
+}
+
+/**
+ * Legacy snapshot helper. Normal sync reconciles authoritative totals plus pending events through
+ * `additiveEvents.ts`.
  */
 export async function neemServerStappenOver(db: SQLiteDatabase, kindId: string, dagen: Dagen) {
   if (Object.keys(dagen).length === 0) return;
