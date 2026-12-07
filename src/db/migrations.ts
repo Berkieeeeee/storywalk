@@ -276,4 +276,10 @@ export const MIGRATIONS: string[] = [
     ON pending_additive_events(child_id, event_date, metric);
   `,
 
+  // 9. An empty local cache is not a valid baseline for interpreting server-side deletions.
+  `
+  ALTER TABLE sync_cache
+    ADD COLUMN remote_initialized INTEGER NOT NULL DEFAULT 1 CHECK (remote_initialized IN (0, 1));
+  `,
+
 ];

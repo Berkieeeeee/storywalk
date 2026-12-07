@@ -205,7 +205,13 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       loadPinLock(acc.id).catch(() => NO_PIN_LOCK),
     ]);
     const empty: State = { parentName: acc.parentName || null, children: [] };
-    const s = new Sync(acc.id, cache ?? { state: empty, remote: empty }, db, setState);
+    const s = new Sync(
+      acc.id,
+      cache ?? { state: empty, remote: empty, remoteInitialized: false },
+      db,
+      setState,
+      cache?.remoteInitialized ?? false,
+    );
     await s.loadLocal().catch((e: unknown) => console.warn('[database op de telefoon]', e));
     let shown = s.state;
     if (fromServer || !cache) {
