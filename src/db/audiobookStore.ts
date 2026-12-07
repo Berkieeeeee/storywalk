@@ -134,6 +134,18 @@ export async function saveLocalAudiobook(db: SQLiteDatabase, book: LocalAudioboo
   );
 }
 
+export async function deleteLocalAudiobook(db: SQLiteDatabase, id: string) {
+  return withSerializedTransaction(db, async () => {
+    const book = await getLocalAudiobook(db, id);
+    if (!book) return null;
+    await db.runAsync('DELETE FROM device_audiobook_selections WHERE audiobook_id = ?', id);
+    await db.runAsync('DELETE FROM device_child_audiobook_blocks WHERE audiobook_id = ?', id);
+    await db.runAsync('DELETE FROM audiobook_playback_positions WHERE book_code = ?', id);
+    await db.runAsync('DELETE FROM device_audiobooks WHERE id = ?', id);
+    return book;
+  });
+}
+
 export async function getLocalAudiobookCatalog(db: SQLiteDatabase): Promise<LocalAudiobookDTO[]> {
   const rows = await db.getAllAsync<LocalAudiobookRow>(
     `SELECT id, title, description, audio_uri, cover_uri, file_size_bytes
@@ -295,6 +307,16 @@ export async function saveAudiobookDownload(
     fileSizeBytes,
     new Date().toISOString(),
   );
+}
+
+export async function deleteAudiobookDownload(db: SQLiteDatabase, parentId: string, code: string) {
+  await withSerializedTransaction(db, async () => {
+    await db.runAsync(
+      'DELETE FROM audiobook_downloads WHERE parent_id = ? AND book_code = ?',
+      parentId,
+      code,
+    );
+  });
 }
 
 export async function savePlaybackPosition(

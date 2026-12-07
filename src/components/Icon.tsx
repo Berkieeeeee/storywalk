@@ -13,6 +13,7 @@ export type IconName =
   | 'heart'
   | 'bag'
   | 'delete'
+  | 'download'
   | 'feet'
   | 'foot'
   | 'figure'
@@ -98,6 +99,12 @@ export function Icon({ name, size = 24, color = '#3B2A20' }: Props) {
         <Svg width={size} height={size} viewBox="0 0 24 24">
           <Path d="M21 5H9l-6 7 6 7h12a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1z" {...stroke} strokeWidth={2} />
           <Path d="m16 9-5 6M11 9l5 6" {...stroke} strokeWidth={2} />
+        </Svg>
+      );
+    case 'download':
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24">
+          <Path d="M12 3v12m0 0 5-5m-5 5-5-5M5 18v3h14v-3" {...stroke} />
         </Svg>
       );
     case 'feet':
