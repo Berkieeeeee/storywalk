@@ -154,7 +154,7 @@ export default function Avonturenpad() {
         )}
         <View className="absolute bottom-0 left-0 right-0" style={{ zIndex: 1 }}>
           <Button
-            size="lg"
+            size="md"
             icon="speaker"
             label={
               permissions.loading || audiobooksLoading

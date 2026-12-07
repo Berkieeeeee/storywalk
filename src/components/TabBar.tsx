@@ -75,7 +75,7 @@ export function KidTabBar(props: BottomTabBarProps) {
     <View
       role="tablist"
       className="flex-row border-t border-line bg-card px-6 pt-2.5"
-      style={{ paddingBottom: Math.max(insets.bottom, 12) }}
+      style={{ paddingBottom: Math.max(insets.bottom, 12) + 12 }}
     >
       {state.routes.map((route, i) => {
         const tab = KID_TABS[route.name];
@@ -96,7 +96,7 @@ export function KidTabBar(props: BottomTabBarProps) {
               className={`h-[54px] w-[54px] rounded-full border-4 ${focused ? 'border-orange' : 'border-card opacity-60'}`}
               contentFit="cover"
             />
-            <Text className={`font-nunito-extra text-[15px] ${focused ? 'text-clay' : 'text-muted'}`}>{tab.label}</Text>
+            <Text className={`font-nunito-extra text-[12px] ${focused ? 'text-clay' : 'text-muted'}`}>{tab.label}</Text>
           </Pressable>
         );
       })}
