@@ -14,6 +14,7 @@ import { getAudiobookDownload } from '@/db/audiobookStore';
 import { useApp } from '@/state/AppState';
 import type { Child } from '@/state/AppState';
 import { useParentChild } from '@/state/ChildId';
+import { downloadAudiobook } from '@/state/audiobooks';
 import { plank } from '@/theme';
 
 type Filter = 'alle' | 'open';
@@ -175,6 +176,22 @@ function OpenAudiobook({
   };
 
   const handleOfflineAction = () => {
+    if (!book.localOnly && !downloaded) {
+      if (!accountId) {
+        notify('Downloaden niet mogelijk', 'Log eerst in om dit luisterboek te downloaden.');
+        return;
+      }
+      setOfflineActionBusy(true);
+      void downloadAudiobook(db, accountId, book.id)
+        .then(() => setDownloaded(true))
+        .catch((error: unknown) => {
+          const detail = error instanceof Error ? error.message : 'Onbekende fout.';
+          notify('Downloaden mislukt', `Het luisterboek kon niet worden gedownload. ${detail}`);
+        })
+        .finally(() => setOfflineActionBusy(false));
+      return;
+    }
+
     const localOnly = book.localOnly;
     confirm(
       localOnly ? 'Lokaal luisterboek verwijderen?' : 'Gedownloade versie verwijderen?',
@@ -235,17 +252,15 @@ function OpenAudiobook({
             {allowed ? `${child.name} mag luisteren` : `${child.name} mag niet luisteren`}
           </T>
         </Pressable>
-        {(book.localOnly || downloaded) && (
-          <PillButton
-            label={offlineActionBusy ? 'Bezig…' : 'Verwijder'}
-            variant="danger"
-            height={38}
-            size={12}
-            className="px-3"
-            onPress={handleOfflineAction}
-            disabled={offlineActionBusy}
-          />
-        )}
+        <PillButton
+          label={offlineActionBusy ? 'Bezig…' : book.localOnly || downloaded ? 'Verwijder' : 'Download'}
+          variant={book.localOnly || downloaded ? 'danger' : 'secondary'}
+          height={38}
+          size={12}
+          className="px-3"
+          onPress={handleOfflineAction}
+          disabled={offlineActionBusy}
+        />
       </View>
       {downloadStatusError && !book.localOnly && (
         <T size={12} color="#B3261E">De downloadstatus kon niet worden gecontroleerd.</T>
