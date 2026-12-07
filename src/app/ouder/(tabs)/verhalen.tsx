@@ -1,17 +1,20 @@
 import { router } from 'expo-router';
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSQLiteContext } from 'expo-sqlite';
 import { AudiobookCover } from '@/components/AudiobookCover';
 import { Glyph } from '@/components/Glyph';
 import { Icon } from '@/components/Icon';
-import { ChildHeader, NoChild } from '@/components/ouder';
+import { ChildHeader, confirm, NoChild, notify } from '@/components/ouder';
 import { PillButton, T } from '@/components/plank';
 import { useAudiobookAccess } from '@/hooks/useAudiobookAccess';
 import type { AudiobookCatalogDTO } from '@/state/dto';
+import { getAudiobookDownload } from '@/db/audiobookStore';
 import { useApp } from '@/state/AppState';
 import type { Child } from '@/state/AppState';
 import { useParentChild } from '@/state/ChildId';
+import { downloadAudiobook } from '@/state/audiobooks';
 import { plank } from '@/theme';
 
 type Filter = 'alle' | 'open';
@@ -137,13 +140,79 @@ function OpenAudiobook({
   permissionDisabled: boolean;
   onTogglePermission: () => void;
 }) {
-  const { setActiveAudiobook } = useApp();
+  const { accountId, setActiveAudiobook, deleteLocalAudiobook, deleteDownloadedAudiobook } = useApp();
+  const db = useSQLiteContext();
+  const [offlineActionBusy, setOfflineActionBusy] = useState(false);
+  const [downloaded, setDownloaded] = useState(false);
+  const [downloadStatusError, setDownloadStatusError] = useState(false);
   const durationMinutes = Math.floor(book.durationSeconds / 60);
+
+  useEffect(() => {
+    if (book.localOnly || !accountId) {
+      setDownloaded(false);
+      setDownloadStatusError(false);
+      return;
+    }
+    let active = true;
+    getAudiobookDownload(db, accountId, book.id)
+      .then((download) => {
+        if (!active) return;
+        setDownloaded(download?.download_status === 'completed' && !!download.local_file_uri);
+        setDownloadStatusError(false);
+      })
+      .catch((error: unknown) => {
+        console.warn('Lokale luisterboekdownload controleren mislukt:', error);
+        if (active) setDownloadStatusError(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [accountId, book.id, book.localOnly, db]);
 
   const listen = () => {
     if (!allowed || permissionDisabled) return;
     setActiveAudiobook(child.id, book.id);
     router.push({ pathname: '/kind/[id]/luisteren', params: { id: child.id, bookId: book.id } });
+  };
+
+  const handleOfflineAction = () => {
+    if (!book.localOnly && !downloaded) {
+      if (!accountId) {
+        notify('Downloaden niet mogelijk', 'Log eerst in om dit luisterboek te downloaden.');
+        return;
+      }
+      setOfflineActionBusy(true);
+      void downloadAudiobook(db, accountId, book.id)
+        .then(() => setDownloaded(true))
+        .catch((error: unknown) => {
+          const detail = error instanceof Error ? error.message : 'Onbekende fout.';
+          notify('Downloaden mislukt', `Het luisterboek kon niet worden gedownload. ${detail}`);
+        })
+        .finally(() => setOfflineActionBusy(false));
+      return;
+    }
+
+    const localOnly = book.localOnly;
+    confirm(
+      localOnly ? 'Lokaal luisterboek verwijderen?' : 'Gedownloade versie verwijderen?',
+      localOnly
+        ? `Weet je zeker dat je "${book.title}" en de bestanden van dit toestel wilt verwijderen?`
+        : `Weet je zeker dat je de offline download van "${book.title}" van dit toestel wilt verwijderen?`,
+      () => {
+        setOfflineActionBusy(true);
+        const removal = localOnly ? deleteLocalAudiobook(book.id) : deleteDownloadedAudiobook(book.id);
+        void removal
+          .then(() => {
+            if (!localOnly) setDownloaded(false);
+          })
+          .catch((error: unknown) => {
+            const detail = error instanceof Error ? error.message : 'Onbekende fout.';
+            notify('Verwijderen mislukt', `De lokale audiobestanden konden niet worden verwijderd. ${detail}`);
+          })
+          .finally(() => setOfflineActionBusy(false));
+      },
+      'Verwijderen',
+    );
   };
 
   return (
@@ -167,21 +236,35 @@ function OpenAudiobook({
           />
         </View>
       </View>
-      <Pressable
-        accessibilityRole="checkbox"
-        accessibilityState={{ checked: allowed, disabled: permissionDisabled }}
-        accessibilityLabel={`${child.name} mag dit luisterboek ${allowed ? 'wel' : 'niet'} luisteren`}
-        onPress={onTogglePermission}
-        disabled={permissionDisabled}
-        className="flex-row items-center gap-2 rounded-2xl bg-plank-cardSoft px-3 py-2.5 active:opacity-80 disabled:opacity-50"
-      >
-        <View className={`h-5 w-5 items-center justify-center rounded border-2 ${allowed ? 'border-plank-accent bg-plank-accent' : 'border-plank-line bg-plank-card'}`}>
-          {allowed && <Icon name="check" size={14} color="#FFFFFF" />}
-        </View>
-        <T size={13} weight="extra" color={plank.accent}>
-          {allowed ? `${child.name} mag luisteren` : `${child.name} mag niet luisteren`}
-        </T>
-      </Pressable>
+      <View className="flex-row items-center gap-2">
+        <Pressable
+          accessibilityRole="checkbox"
+          accessibilityState={{ checked: allowed, disabled: permissionDisabled }}
+          accessibilityLabel={`${child.name} mag dit luisterboek ${allowed ? 'wel' : 'niet'} luisteren`}
+          onPress={onTogglePermission}
+          disabled={permissionDisabled}
+          className="flex-1 flex-row items-center gap-2 rounded-2xl bg-plank-cardSoft px-3 py-2.5 active:opacity-80 disabled:opacity-50"
+        >
+          <View className={`h-5 w-5 items-center justify-center rounded border-2 ${allowed ? 'border-plank-accent bg-plank-accent' : 'border-plank-line bg-plank-card'}`}>
+            {allowed && <Icon name="check" size={14} color="#FFFFFF" />}
+          </View>
+          <T size={13} weight="extra" color={plank.accent}>
+            {allowed ? `${child.name} mag luisteren` : `${child.name} mag niet luisteren`}
+          </T>
+        </Pressable>
+        <PillButton
+          label={offlineActionBusy ? 'Bezig…' : book.localOnly || downloaded ? 'Verwijder' : 'Download'}
+          variant={book.localOnly || downloaded ? 'danger' : 'secondary'}
+          height={38}
+          size={12}
+          className="px-3"
+          onPress={handleOfflineAction}
+          disabled={offlineActionBusy}
+        />
+      </View>
+      {downloadStatusError && !book.localOnly && (
+        <T size={12} color="#B3261E">De downloadstatus kon niet worden gecontroleerd.</T>
+      )}
       <View className="flex-row items-center gap-2">
         <Glyph name="headphones-15" />
         <T size={13} color={plank.accent} className="flex-1">

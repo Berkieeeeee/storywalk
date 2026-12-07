@@ -13,7 +13,12 @@ import {
 import { nieuwLokaalId } from '@/db/stappen';
 import type { AudiobookCatalogDTO } from './dto';
 import { Account, checkPassword, createAccount, currentAccount, onSignedOut, removeAccount, signIn, signOut } from './accounts';
-import { clearDownloadedAudiobooks, refreshAudiobookCatalog as fetchAudiobookCatalog } from './audiobooks';
+import {
+  clearDownloadedAudiobooks,
+  deleteDownloadedAudiobook as deleteDownloadedAudiobookFiles,
+  deleteLocalAudiobook as deleteLocalAudiobookFiles,
+  refreshAudiobookCatalog as fetchAudiobookCatalog,
+} from './audiobooks';
 import { unregisterPushNotifications } from './pushNotifications';
 import { clearCache, deletePin, getPin, loadCache, loadPinLock, NO_PIN_LOCK, PinLock, savePinLock, setPin } from './storage';
 import { Sync } from './sync';
@@ -94,6 +99,8 @@ type Ctx = {
   audiobooksError: string | null;
   refreshAudiobooks: () => Promise<void>;
   addLocalAudiobook: (book: AudiobookCatalogDTO) => void;
+  deleteLocalAudiobook: (id: string) => Promise<void>;
+  deleteDownloadedAudiobook: (code: string) => Promise<void>;
   getChild: (id: string) => Child | undefined;
   /**
    * Of de ouderomgeving met de pincode is geopend. Wordt niet bewaard, en gaat weer op slot zodra je
@@ -201,6 +208,22 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   const addLocalAudiobook = useCallback((book: AudiobookCatalogDTO) => {
     setAudiobooks((current) => [...current.filter((item) => item.id !== book.id), book].sort((a, b) => a.title.localeCompare(b.title)));
   }, []);
+
+  const removeLocalAudiobook = useCallback(async (id: string) => {
+    await deleteLocalAudiobookFiles(db, id);
+    setAudiobooks((current) => current.filter((book) => book.id !== id));
+    setState((current) => ({
+      ...current,
+      children: current.children.map((child) =>
+        child.activeStoryId === id ? { ...child, activeStoryId: '' } : child,
+      ),
+    }));
+  }, [db]);
+
+  const removeDownloadedAudiobook = useCallback(async (code: string) => {
+    if (!account) throw new Error('Log eerst in om deze download te verwijderen.');
+    await deleteDownloadedAudiobookFiles(db, account.id, code);
+  }, [account, db]);
 
   const updatePinLock = useCallback((accountId: string, lock: PinLock) => {
     pinLockRef.current = lock;
@@ -378,6 +401,8 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       audiobooksError,
       refreshAudiobooks,
       addLocalAudiobook,
+      deleteLocalAudiobook: removeLocalAudiobook,
+      deleteDownloadedAudiobook: removeDownloadedAudiobook,
       getChild: (id) => state.children.find((c) => c.id === id),
       parentUnlocked,
       setParentUnlocked,
@@ -494,7 +519,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         setHasPin(true);
       },
     }),
-    [ready, account, hasPin, justRegistered, state, audiobooks, audiobooksLoading, audiobooksError, refreshAudiobooks, addLocalAudiobook, parentUnlocked, pinLock, open, close, updateChild, addChild, updatePinLock, allowSystemDialog, setPlaybackPosition, addSteps, addListened, db],
+    [ready, account, hasPin, justRegistered, state, audiobooks, audiobooksLoading, audiobooksError, refreshAudiobooks, addLocalAudiobook, removeLocalAudiobook, removeDownloadedAudiobook, parentUnlocked, pinLock, open, close, updateChild, addChild, updatePinLock, allowSystemDialog, setPlaybackPosition, addSteps, addListened, db],
   );
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
