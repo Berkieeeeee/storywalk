@@ -3,12 +3,15 @@ const path = require('node:path');
 const { createRunOncePlugin, withDangerousMod } = require('@expo/config-plugins');
 
 const pkg = require('../package.json');
-const MARKER = '# Keep WorkManager reflection constructors for R8 release builds.';
+const MARKER = '# Keep reflection constructors for Expo GL and WorkManager under R8.';
 const RULES = `${MARKER}
+-keepclassmembers class expo.modules.gl.GLView {
+  public <init>(android.content.Context, expo.modules.kotlin.AppContext);
+}
 -keep class * extends androidx.room.RoomDatabase { <init>(); }
 -keep class * extends androidx.work.InputMerger { <init>(); }`;
 
-function withWorkManagerR8Fix(config) {
+function withR8ReflectionFix(config) {
   return withDangerousMod(config, [
     'android',
     async (config) => {
@@ -29,4 +32,4 @@ function withWorkManagerR8Fix(config) {
   ]);
 }
 
-module.exports = createRunOncePlugin(withWorkManagerR8Fix, pkg.name + '-workmanager-r8-fix', pkg.version);
+module.exports = createRunOncePlugin(withR8ReflectionFix, pkg.name + '-r8-reflection-fix', pkg.version);
