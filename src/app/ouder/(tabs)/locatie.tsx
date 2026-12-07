@@ -22,7 +22,7 @@ export default function Locatie() {
   return (
     <SafeAreaView edges={['top']} className="flex-1 bg-plank-paper">
       <View className="flex-1 gap-3.5 px-6 pt-3.5 pb-4">
-        <ChildHeader title="Op pad" subtitle="Samen een nieuw avontuur tegemoet" size={28} />
+        <ChildHeader sectionTitle="Op pad" subtitle="Samen een nieuw avontuur tegemoet" />
         <Kaart
           gebied={VONDELPARK}
           plaats={plaats}

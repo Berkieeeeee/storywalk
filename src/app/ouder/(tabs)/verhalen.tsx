@@ -45,7 +45,7 @@ export default function Verhalenplank() {
   return (
     <SafeAreaView edges={['top']} className="flex-1 bg-plank-paper">
       <ScrollView contentContainerClassName="gap-[13px] px-6 pt-3.5 pb-5">
-        <ChildHeader title="Verhalenplank" subtitle="Een wereld om naar te luisteren" size={28} />
+        <ChildHeader sectionTitle="Verhalenplank" subtitle="Een wereld om naar te luisteren" />
 
         <PillButton
           label="Audioboek uploaden"

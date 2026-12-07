@@ -104,49 +104,54 @@ export function ParentGate({ onBack }: { onBack?: () => void }) {
   );
 }
 
-/** Kop van de ouder-tabs. Het figuurtje rechts is het kind dat je bekijkt; tik erop om te wisselen. */
-export function ChildHeader({ overline, title, subtitle, size = 30 }: { overline?: string; title: string; subtitle?: string; size?: number }) {
-  const { state } = useApp();
+/** Kop van de ouder-tabs: tik op het kind om terug te gaan, houd ingedrukt om een ander kind te kiezen. */
+export function ChildHeader({ sectionTitle, subtitle }: { sectionTitle?: string; subtitle?: string }) {
+  const { state, setParentUnlocked } = useApp();
   const { child, setChildId } = useParentChild();
   const [picking, setPicking] = useState(false);
   const canPick = state.children.length > 1;
 
   return (
     <View className="gap-3">
-      <View className="flex-row items-center justify-between gap-3">
-        <View className="flex-1 gap-[3px]">
-          {overline ? <T size={14}>{overline}</T> : null}
-          <T size={size} weight="extra" color={plank.title}>
-            {title}
-          </T>
-          {subtitle ? <T size={14}>{subtitle}</T> : null}
-        </View>
+      <View className="flex-row items-center gap-3">
         {child && (
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={canPick ? `${child.name}, ander kind kiezen` : child.name}
-            disabled={!canPick}
-            onPress={() => setPicking((v) => !v)}
-            className="items-center gap-0.5"
+            accessibilityLabel={`${child.name}. Tik om terug te gaan naar Wie gaat er lopen. Houd ingedrukt om tussen kinderen te kiezen.`}
+            accessibilityHint={canPick ? 'Houd ingedrukt om een ander kind te kiezen' : undefined}
+            onPress={() => {
+              setPicking(false);
+              setParentUnlocked(false);
+              router.dismissTo('/kind');
+            }}
+            onLongPress={() => {
+              if (canPick) setPicking(true);
+            }}
+            className="flex-row items-center gap-2 rounded-full bg-plank-card p-1.5 pl-3 active:opacity-80"
           >
-            <View className="h-[52px] w-[52px] items-center justify-center rounded-full bg-plank-peach">
-              <Avatar avatar={child.avatar} size={46} />
-            </View>
-            <View className="flex-row items-center gap-0.5">
-              <T size={12} weight="extra" color={plank.accent}>
-                {child.name}
-              </T>
-              {canPick && (
-                // Altijd een rotate-klasse, ook dicht: rotate-180 zet een CSS-variabele, en een View die die
-                // pas na de eerste weergave krijgt, bouwt NativeWind om. In de ontwikkelversie loopt de app daarop vast.
-                <View className={picking ? 'rotate-180' : 'rotate-0'}>
-                  <Glyph name="chevron-down-20" size={14} />
-                </View>
-              )}
-            </View>
+            <T size={14} weight="extra" color={plank.title} numberOfLines={1}>
+              {child.name}
+            </T>
+            <Avatar avatar={child.avatar} size={42} />
           </Pressable>
         )}
+        <View className="flex-1 items-end gap-[3px]">
+          <T size={13} color={plank.textSoft} className="text-right">
+            {longDate()}
+          </T>
+          <T size={24} weight="extra" color={plank.title} numberOfLines={1} className="text-right">
+            {state.parentName ? `Hoi, ${state.parentName}` : 'Hoi!'}
+          </T>
+        </View>
       </View>
+      {sectionTitle && (
+        <View className="gap-0.5">
+          <T size={25} weight="extra" color={plank.title}>
+            {sectionTitle}
+          </T>
+          {subtitle && <T size={14}>{subtitle}</T>}
+        </View>
+      )}
       {picking && child && (
         <ChildList
           current={child.id}
@@ -206,42 +211,39 @@ export function ParentDashboard({ child, onPickChild, onLock }: { child: Child |
 
   return (
     <ScrollView contentContainerClassName="gap-4 px-6 pt-3 pb-6">
-      <View className="flex-row items-center justify-between">
-        <View className="flex-1 gap-[3px]">
-          <T size={26} weight="extra" color={plank.title}>
-            Ouderomgeving
+      <View className="flex-row items-center gap-3">
+        {child && (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`${child.name}. Tik om terug te gaan naar Wie gaat er lopen. Houd ingedrukt om tussen kinderen te kiezen.`}
+            accessibilityHint={state.children.length > 1 ? 'Houd ingedrukt om een ander kind te kiezen' : undefined}
+            onPress={() => {
+              setPicking(false);
+              onLock();
+            }}
+            onLongPress={() => {
+              if (state.children.length > 1) setPicking(true);
+            }}
+            className="flex-row items-center gap-2 rounded-full bg-plank-card p-1.5 pl-3 active:opacity-80"
+          >
+            <T size={14} weight="extra" color={plank.title} numberOfLines={1}>
+              {child.name}
+            </T>
+            <Avatar avatar={child.avatar} size={42} />
+          </Pressable>
+        )}
+        <View className="flex-1 items-end gap-[3px]">
+          <T size={13} color={plank.textSoft} className="text-right">
+            {longDate()}
           </T>
-          <T size={12}>Beveiligd met je oudercode</T>
+          <T size={24} weight="extra" color={plank.title} numberOfLines={1} className="text-right">
+            {state.parentName ? `Hoi, ${state.parentName}` : 'Hoi!'}
+          </T>
         </View>
-        <RoundButton label="Ouderomgeving vergrendelen" onPress={onLock} size={42} bg={plank.card}>
-          <Glyph name="lock-20" />
-        </RoundButton>
       </View>
 
       {child ? (
         <>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={`${child.name}, ander kind kiezen`}
-            disabled={state.children.length < 2}
-            onPress={() => setPicking((v) => !v)}
-            className="flex-row items-center gap-[11px]"
-          >
-            <Avatar avatar={child.avatar} size={37} />
-            <View className="flex-1 gap-px">
-              <T size={17} weight="extra" color={plank.title}>
-                {child.name}
-              </T>
-              <T size={12}>Vandaag, {longDate()}</T>
-            </View>
-            {state.children.length > 1 && (
-              // Altijd een rotate-klasse, zie ChildHeader.
-              <View className={picking ? 'rotate-180' : 'rotate-0'}>
-                <Glyph name="chevron-down-20" />
-              </View>
-            )}
-          </Pressable>
-
           {picking && (
             <ChildList
               current={child.id}

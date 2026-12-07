@@ -7,7 +7,6 @@ import { AudiobookCover } from '@/components/AudiobookCover';
 import { Glyph } from '@/components/Glyph';
 import { ChildHeader, NoChild } from '@/components/ouder';
 import { PillButton, ProgressBar, T } from '@/components/plank';
-import { longDate } from '@/data/datum';
 import { clock } from '@/data/tijd';
 import { getPlaybackPosition } from '@/db/audiobookStore';
 import { todayKey, useApp } from '@/state/AppState';
@@ -16,12 +15,12 @@ import { plank } from '@/theme';
 
 export default function Vandaag() {
   const { child } = useParentChild();
-  const { state, setActiveAudiobook } = useApp();
+  const { setActiveAudiobook } = useApp();
 
   return (
     <SafeAreaView edges={['top']} className="flex-1 bg-plank-paper">
       <ScrollView contentContainerClassName="gap-[22px] px-6 pt-3.5 pb-[22px]">
-        <ChildHeader overline={longDate().toUpperCase()} title={`Hoi, ${state.parentName ?? 'ouder'}!`} />
+        <ChildHeader />
         {child ? <Today childId={child.id} onSelectBook={setActiveAudiobook} /> : <NoChild />}
       </ScrollView>
     </SafeAreaView>
