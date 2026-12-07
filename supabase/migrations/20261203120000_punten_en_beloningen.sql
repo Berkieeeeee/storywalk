@@ -1,0 +1,3 @@
+-- This legacy migration targeted the obsolete account/parent schema.
+-- Do not apply it to the current UUID-based StoryWalk database.
+-- Use 20261204150000_punten_en_beloningen_uuid.sql instead.

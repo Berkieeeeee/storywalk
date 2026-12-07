@@ -4,7 +4,7 @@ import type { SQLiteDatabase } from 'expo-sqlite';
 import { Platform } from 'react-native';
 import { persistOfflineState } from '@/db/offline';
 import { withSerializedTransaction } from '@/db/transactions';
-import type { State } from './AppState';
+import type { Child, State } from './AppState';
 
 const pinKey = (accountId: string) => `storywalk.pin.${accountId}`;
 const pinLockKey = (accountId: string) => `storywalk:pinlock:${accountId}`;
@@ -18,6 +18,29 @@ type CacheRow = { state_json: string; remote_json: string; remote_initialized: n
  */
 export type Cache = { state: State; remote: State; remoteInitialized: boolean };
 
+function upgradeState(state: State): State {
+  const legacy = state as State & { rewards?: State['rewards'] };
+  return {
+    ...legacy,
+    rewards: Array.isArray(legacy.rewards) ? legacy.rewards : [],
+    children: (legacy.children ?? []).map((child) => {
+      const old = child as Child & {
+        rewardChildId?: string | null;
+        points?: number;
+        pointTransactions?: Child['pointTransactions'];
+        unlockedRewards?: string[];
+      };
+      return {
+        ...old,
+        rewardChildId: old.rewardChildId ?? old.id,
+        points: old.points ?? 0,
+        pointTransactions: old.pointTransactions ?? [],
+        unlockedRewards: old.unlockedRewards ?? [],
+      };
+    }),
+  };
+}
+
 export async function loadCache(db: SQLiteDatabase, accountId: string): Promise<Cache | null> {
   const row = await db.getFirstAsync<CacheRow>(
     'SELECT state_json, remote_json, remote_initialized FROM sync_cache WHERE parent_id = ?',
@@ -25,8 +48,8 @@ export async function loadCache(db: SQLiteDatabase, accountId: string): Promise<
   );
   if (row) {
     return {
-      state: JSON.parse(row.state_json) as State,
-      remote: JSON.parse(row.remote_json) as State,
+      state: upgradeState(JSON.parse(row.state_json) as State),
+      remote: upgradeState(JSON.parse(row.remote_json) as State),
       remoteInitialized: row.remote_initialized === 1,
     };
   }
@@ -35,7 +58,11 @@ export async function loadCache(db: SQLiteDatabase, accountId: string): Promise<
   const raw = await AsyncStorage.getItem(cacheKey(accountId));
   if (!raw) return null;
   const previousCache = JSON.parse(raw) as Pick<Cache, 'state' | 'remote'> & Partial<Pick<Cache, 'remoteInitialized'>>;
-  const cache: Cache = { ...previousCache, remoteInitialized: previousCache.remoteInitialized ?? true };
+  const cache: Cache = {
+    state: upgradeState(previousCache.state),
+    remote: upgradeState(previousCache.remote),
+    remoteInitialized: previousCache.remoteInitialized ?? true,
+  };
   await saveCache(db, accountId, cache);
   await AsyncStorage.removeItem(cacheKey(accountId));
   return cache;

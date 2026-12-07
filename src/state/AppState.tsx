@@ -12,7 +12,7 @@ import {
 } from '@/db/audiobookStore';
 import { nieuwLokaalId } from '@/db/stappen';
 import type { AudiobookCatalogDTO } from './dto';
-import { Account, checkPassword, createAccount, currentAccount, onSignedOut, removeAccount, signIn, signOut } from './accounts';
+import { Account, AccountError, checkPassword, createAccount, currentAccount, OFFLINE, onSignedOut, removeAccount, signIn, signOut } from './accounts';
 import {
   clearDownloadedAudiobooks,
   deleteDownloadedAudiobook as deleteDownloadedAudiobookFiles,
@@ -38,10 +38,14 @@ export type StoryProgress = {
 
 export type Child = {
   id: string;
+  rewardChildId: string | null;
   name: string;
   avatar: AvatarKey;
   settings: ChildSettings;
   totalSteps: number;
+  points: number;
+  pointTransactions: PointTransaction[];
+  unlockedRewards: string[];
   /** Legacy step totals per day, keyed by YYYY-MM-DD. */
   days: Record<string, number>;
   /** Seconden voorgelezen per dag, sleutel is YYYY-MM-DD. */
@@ -53,12 +57,31 @@ export type Child = {
   stickers: string[];
 };
 
+export type PointTransaction = {
+  id: string;
+  amount: number;
+  reason: string;
+};
+
+export type RewardType = 'character' | 'cosmetic' | 'sticker';
+
+export type Reward = {
+  id: string;
+  name: string;
+  description: string | null;
+  rewardType: RewardType;
+  modelAssetKey: string | null;
+  stickerAssetKey: string | null;
+  pointsCost: number;
+};
+
 export type State = {
   parentName: string | null;
   children: Child[];
+  rewards: Reward[];
 };
 
-const emptyState: State = { parentName: null, children: [] };
+const emptyState: State = { parentName: null, children: [], rewards: [] };
 
 export const defaultSettings: ChildSettings = { dailyGoal: 500, balanceTasks: true, fastTasks: false };
 
@@ -132,6 +155,7 @@ type Ctx = {
   updateProfile: (id: string, patch: { name?: string; avatar?: AvatarKey }) => void;
   updateSettings: (id: string, patch: Partial<ChildSettings>) => void;
   addSteps: (id: string, steps: number) => void;
+  buyReward: (id: string, rewardId: string) => Promise<boolean>;
   addListened: (id: string, seconds: number) => void;
   completeAudiobook: (childId: string, bookCode: string) => void;
   setPlaybackPosition: (childId: string, bookCode: string, positionSeconds: number) => void;
@@ -146,10 +170,14 @@ const AppContext = createContext<Ctx | null>(null);
 function makeChild(id: string, name: string, avatar: AvatarKey, audiobookId: string | null): Child {
   return {
     id,
+    rewardChildId: id,
     name,
     avatar,
     settings: { ...defaultSettings },
     totalSteps: 0,
+    points: 0,
+    pointTransactions: [],
+    unlockedRewards: [],
     days: {},
     listened: {},
     seenUnlocks: [],
@@ -242,7 +270,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       getPin(acc.id).catch(() => null),
       loadPinLock(acc.id).catch(() => NO_PIN_LOCK),
     ]);
-    const empty: State = { parentName: acc.parentName || null, children: [] };
+    const empty: State = { parentName: acc.parentName || null, children: [], rewards: [] };
     const s = new Sync(
       acc.id,
       cache ?? { state: empty, remote: empty, remoteInitialized: false },
@@ -348,7 +376,12 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   }, [account, state]);
 
   const updateChild = useCallback((id: string, fn: (c: Child) => Child) => {
-    setState((s) => ({ ...s, children: s.children.map((c) => (c.id === id ? fn(c) : c)) }));
+    setState((s) => {
+      const current = s.children.find((child) => child.id === id);
+      if (!current) return s;
+      const updated = fn(current);
+      return updated === current ? s : { ...s, children: s.children.map((child) => (child.id === id ? updated : child)) };
+    });
   }, []);
   const setPlaybackPosition = useCallback((childId: string, bookCode: string, positionSeconds: number) => {
     sync.current?.updatePlaybackPosition(childId, bookCode, positionSeconds);
@@ -385,6 +418,33 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       setState((s) => ({ ...s, children: [...s.children, child] }));
     },
     [audiobooks, db],
+  );
+
+  const buyReward = useCallback(
+    async (id: string, rewardId: string) => {
+      const child = state.children.find((item) => item.id === id);
+      const reward = state.rewards.find((item) => item.id === rewardId);
+      if (!child?.rewardChildId || !reward || child.unlockedRewards.includes(rewardId)) return false;
+      if (sync.current && !(await sync.current.flush())) throw new AccountError(OFFLINE);
+
+      const result = await purchaseReward(child.rewardChildId, reward.id);
+      if (!result.purchased && !result.alreadyUnlocked) return false;
+
+      const transactionId = `reward:${child.rewardChildId}:${reward.id}`;
+      updateChild(id, (current) => ({
+        ...current,
+        points: result.pointsBalance,
+        unlockedRewards: current.unlockedRewards.includes(reward.id)
+          ? current.unlockedRewards
+          : [...current.unlockedRewards, reward.id],
+        pointTransactions:
+          result.purchased && reward.pointsCost > 0 && !current.pointTransactions.some((item) => item.id === transactionId)
+            ? [...current.pointTransactions, { id: transactionId, amount: -reward.pointsCost, reason: 'reward_purchase' }]
+            : current.pointTransactions,
+      }));
+      return true;
+    },
+    [state, updateChild],
   );
 
   const value = useMemo<Ctx>(
@@ -478,6 +538,8 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
 
       addSteps,
 
+      buyReward,
+
       addListened,
 
       completeAudiobook: (childId, bookCode) =>
@@ -519,7 +581,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         setHasPin(true);
       },
     }),
-    [ready, account, hasPin, justRegistered, state, audiobooks, audiobooksLoading, audiobooksError, refreshAudiobooks, addLocalAudiobook, removeLocalAudiobook, removeDownloadedAudiobook, parentUnlocked, pinLock, open, close, updateChild, addChild, updatePinLock, allowSystemDialog, setPlaybackPosition, addSteps, addListened, db],
+    [ready, account, hasPin, justRegistered, state, audiobooks, audiobooksLoading, audiobooksError, refreshAudiobooks, addLocalAudiobook, removeLocalAudiobook, removeDownloadedAudiobook, parentUnlocked, pinLock, open, close, updateChild, addChild, updatePinLock, allowSystemDialog, setPlaybackPosition, addSteps, buyReward, addListened, db],
   );
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
