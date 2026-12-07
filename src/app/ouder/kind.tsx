@@ -1,6 +1,6 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import React, { useState } from 'react';
-import { Pressable, ScrollView, Switch, TextInput, View } from 'react-native';
+import { Pressable, ScrollView, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { confirm, notify, ParentGate, ParentHeader } from '@/components/ouder';
 import { PillButton, T } from '@/components/plank';
@@ -33,7 +33,7 @@ export default function Kindaccount() {
 }
 
 function ChildSettings({ child }: { child: Child }) {
-  const { audiobooks, updateProfile, updateSettings } = useApp();
+  const { audiobooks, updateProfile } = useApp();
   const [name, setName] = useState(child.name);
 
   const saveName = () => {
@@ -47,21 +47,6 @@ function ChildSettings({ child }: { child: Child }) {
       <Card title="Profiel">
         <Field label="Naam" value={name} onChangeText={setName} onBlur={saveName} />
         <AvatarChoice value={child.avatar} onChange={(avatar) => updateProfile(child.id, { avatar })} />
-      </Card>
-
-      <Card title="Opdrachten in het verhaal">
-        <Toggle
-          label="Balansopdrachten"
-          hint="Op één been staan, sluipen"
-          value={child.settings.balanceTasks}
-          onChange={(balanceTasks) => updateSettings(child.id, { balanceTasks })}
-        />
-        <Toggle
-          label="Snelle opdrachten"
-          hint="Even vlug lopen"
-          value={child.settings.fastTasks}
-          onChange={(fastTasks) => updateSettings(child.id, { fastTasks })}
-        />
       </Card>
 
       <Card title="Verhalen">
@@ -82,7 +67,7 @@ function ChildSettings({ child }: { child: Child }) {
 
       <Card title="Stapmeter">
         <T size={14}>
-          {child.name} heeft in totaal {child.totalSteps} stapjes gezet. De stappenteller van de telefoon telt alleen terwijl StoryWalk openstaat, niet op de achtergrond.
+          {child.name} heeft in totaal {child.totalSteps} stapjes gezet. Stapjes worden bijgehouden tijdens een actieve luistersessie in StoryWalk.
         </T>
       </Card>
 
@@ -223,20 +208,6 @@ function AvatarChoice({ value, onChange }: { value: AvatarKey; onChange: (v: Ava
           </T>
         </Pressable>
       ))}
-    </View>
-  );
-}
-
-function Toggle({ label, hint, value, onChange }: { label: string; hint: string; value: boolean; onChange: (v: boolean) => void }) {
-  return (
-    <View className="flex-row items-center gap-2.5">
-      <View className="flex-1">
-        <T size={15} weight="bold">
-          {label}
-        </T>
-        <T size={12}>{hint}</T>
-      </View>
-      <Switch accessibilityLabel={label} value={value} onValueChange={onChange} trackColor={{ true: plank.accent, false: '#CDBFA8' }} thumbColor="#FFFFFF" />
     </View>
   );
 }

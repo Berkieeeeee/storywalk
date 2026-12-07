@@ -150,6 +150,9 @@ export type AudiobookCatalogDTO = {
   coverImagePath: string | null;
   durationSeconds: number;
   fileSizeBytes: number;
+  localOnly?: boolean;
+  localAudioUri?: string;
+  localCoverUri?: string;
 };
 
 export type AudiobookMediaUrlDTO = {

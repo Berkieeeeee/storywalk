@@ -8,6 +8,7 @@ import { Svg } from '@/components/NativeWindSvg';
 import { Avatar, Button, CircleButton, Footprints, Screen } from '@/components/ui';
 import { Glyph } from '@/components/Glyph';
 import { useReader } from '@/hooks/useReader';
+import { useAudiobookAccess } from '@/hooks/useAudiobookAccess';
 import { todayKey, useApp } from '@/state/AppState';
 import { useChildId } from '@/state/ChildId';
 import { colors } from '@/theme';
@@ -17,13 +18,17 @@ const SPOT_SPACING = 185;
 
 export default function Avonturenpad() {
   const id = useChildId();
-  const { getChild, audiobooks, setActiveAudiobook } = useApp();
+  const { getChild, audiobooks, audiobooksLoading, setActiveAudiobook } = useApp();
   const { read } = useReader();
   const [mapBox, setMapBox] = useState({ width: 0, height: 0 });
   const child = getChild(id);
+  const permissions = useAudiobookAccess(child?.id);
   if (!child) return null;
 
-  const books = audiobooks;
+  const books =
+    permissions.loading || permissions.error || audiobooksLoading
+      ? []
+      : audiobooks.filter((book) => !permissions.blockedIds.has(book.id));
   const mapHeight = books.length < 2 ? 570 : 170 + (books.length - 1) * SPOT_SPACING;
   const spots = books.map((_, i) => ({
     x: i % 2 === 0 ? 110 : 245,
@@ -56,7 +61,9 @@ export default function Avonturenpad() {
             read(
               books.length
                 ? `Hoi ${child.name}! Kies een luisterboek en tik op Luister verder.`
-                : `Hoi ${child.name}! Er staan nog geen luisterboeken klaar.`,
+                : audiobooks.length
+                  ? `Hoi ${child.name}! Vraag een ouder om een luisterboek toe te staan.`
+                  : `Hoi ${child.name}! Er staan nog geen luisterboeken klaar.`,
             )
           }
         />
@@ -135,8 +142,18 @@ export default function Avonturenpad() {
           <Button
             size="lg"
             icon="speaker"
-            label={activeBook ? 'Luister verder' : 'Geen luisterboeken'}
-            disabled={!activeBook}
+            label={
+              permissions.loading || audiobooksLoading
+                ? 'Boeken laden…'
+                : permissions.error
+                  ? 'Boeken niet beschikbaar'
+                  : activeBook
+                    ? 'Luister verder'
+                    : audiobooks.length
+                      ? 'Vraag een ouder'
+                      : 'Geen luisterboeken'
+            }
+            disabled={!activeBook || permissions.loading || audiobooksLoading || !!permissions.error}
             onPress={() => {
               if (!activeBook) return;
               choose(activeBook.id);

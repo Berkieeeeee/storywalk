@@ -26,6 +26,7 @@ import {
 } from '@/db/voortgang';
 import {
   clearPlaybackPositions,
+  getLocalAudiobookSelections,
   getPlaybackPositions,
   markPlaybackPositionsSynced,
   mergePlaybackPositions,
@@ -338,7 +339,12 @@ export class Sync {
   /** `state` met de stapjes, luistertijd en voortgang uit de database op de telefoon. */
   private async withLocal(state: State): Promise<State> {
     const ids = state.children.map((c) => c.id);
-    const [stappen, luisteren, voortgang] = [await leesStappen(this.db, ids), await leesLuistertijd(this.db, ids), await leesVoortgang(this.db, ids)];
+    const [stappen, luisteren, voortgang, localSelections] = await Promise.all([
+      leesStappen(this.db, ids),
+      leesLuistertijd(this.db, ids),
+      leesVoortgang(this.db, ids),
+      getLocalAudiobookSelections(this.db, ids),
+    ]);
     return {
       parentName: state.parentName,
       children: state.children.map((c) => {
@@ -346,6 +352,7 @@ export class Sync {
         const v = voortgang.get(c.id) ?? { progress: {}, stickers: [] };
         return {
           ...c,
+          activeStoryId: localSelections.get(c.id) ?? c.activeStoryId,
           days,
           totalSteps: Object.values(days).reduce((sum, n) => sum + n, 0),
           listened: luisteren.get(c.id) ?? {},

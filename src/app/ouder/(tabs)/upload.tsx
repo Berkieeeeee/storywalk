@@ -5,9 +5,11 @@ import { Pressable, ScrollView, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Field } from '@/components/Field';
 import { Glyph } from '@/components/Glyph';
+import { Icon } from '@/components/Icon';
 import { PillButton, RoundButton, T } from '@/components/plank';
 import type { AudiobookCatalogDTO } from '@/state/dto';
 import { cacheAudiobook } from '@/db/audiobookStore';
+import { createLocalAudiobook } from '@/state/audiobooks';
 import { uploadAudiobook } from '@/state/database';
 import { useSQLiteContext } from 'expo-sqlite';
 import { useApp } from '@/state/AppState';
@@ -65,11 +67,12 @@ function formatDuration(seconds: number) {
 
 export default function UploadAudiobook() {
   const db = useSQLiteContext();
-  const { refreshAudiobooks } = useApp();
+  const { addLocalAudiobook, allowSystemDialog, refreshAudiobooks } = useApp();
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [audio, setAudio] = useState<PickedFile | null>(null);
   const [cover, setCover] = useState<PickedFile | null>(null);
+  const [localOnly, setLocalOnly] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [uploaded, setUploaded] = useState<AudiobookCatalogDTO | null>(null);
@@ -77,14 +80,16 @@ export default function UploadAudiobook() {
   const chooseFile = async (kind: 'audio' | 'cover') => {
     setError(null);
     try {
-      const result = await DocumentPicker.getDocumentAsync({
-        type:
-          kind === 'audio'
-            ? ['audio/mpeg', 'audio/mp4', 'audio/aac', 'audio/x-m4a']
-            : ['image/jpeg', 'image/png', 'image/webp'],
-        copyToCacheDirectory: true,
-        base64: false,
-      });
+      const result = await allowSystemDialog(() =>
+        DocumentPicker.getDocumentAsync({
+          type:
+            kind === 'audio'
+              ? ['audio/mpeg', 'audio/mp4', 'audio/aac', 'audio/x-m4a']
+              : ['image/jpeg', 'image/png', 'image/webp'],
+          copyToCacheDirectory: true,
+          base64: false,
+        }),
+      );
       if (result.canceled) return;
       const selected = result.assets[0];
       if (kind === 'audio') setAudio(selected);
@@ -107,18 +112,24 @@ export default function UploadAudiobook() {
     setError(null);
     setUploaded(null);
     try {
-      const form = new FormData();
-      form.append('title', title.trim());
-      form.append('description', description.trim());
-      appendFile(form, 'audio', audio);
-      appendFile(form, 'cover', cover);
-      const book = await uploadAudiobook(form);
-      await cacheAudiobook(db, book);
-      await refreshAudiobooks();
+      let book: AudiobookCatalogDTO;
+      if (localOnly) {
+        book = await createLocalAudiobook(db, title.trim(), description.trim(), audio, cover);
+        addLocalAudiobook(book);
+      } else {
+        const form = new FormData();
+        form.append('title', title.trim());
+        form.append('description', description.trim());
+        appendFile(form, 'audio', audio);
+        appendFile(form, 'cover', cover);
+        book = await uploadAudiobook(form);
+        await cacheAudiobook(db, book);
+        await refreshAudiobooks();
+      }
       setUploaded(book);
     } catch (e) {
-      console.warn('Audioboek uploaden mislukt:', e);
-      setError(e instanceof Error ? e.message : 'Het audioboek kon niet worden geüpload.');
+      console.warn('Audioboek opslaan mislukt:', e);
+      setError(e instanceof Error ? e.message : 'Het audioboek kon niet worden opgeslagen.');
     } finally {
       setBusy(false);
     }
@@ -137,7 +148,7 @@ export default function UploadAudiobook() {
         </View>
 
         <T size={14} color={plank.textSoft}>
-          Upload één compleet audiobestand en de omslag. De server bepaalt zelf de speelduur en bestandsgrootte en maakt een UUID voor het boek.
+          Kies een audiobestand en omslag. Je kunt het boek uploaden naar de server of alleen op dit toestel bewaren.
         </T>
 
         <Field label="Titel" value={title} onChangeText={(value) => { setTitle(value); setUploaded(null); }} placeholder="Bijvoorbeeld: Pip en het grote bos" maxLength={120} />
@@ -157,20 +168,43 @@ export default function UploadAudiobook() {
           />
         </View>
 
+        <Pressable
+          accessibilityRole="checkbox"
+          accessibilityState={{ checked: localOnly }}
+          accessibilityLabel="Alleen op dit toestel bewaren"
+          onPress={() => {
+            setLocalOnly((value) => !value);
+            setUploaded(null);
+          }}
+          className="flex-row items-center gap-3 rounded-[18px] border border-plank-line bg-plank-card p-4 active:opacity-80"
+        >
+          <View className={`h-6 w-6 items-center justify-center rounded-md border-2 ${localOnly ? 'border-plank-accent bg-plank-accent' : 'border-plank-line bg-plank-paper'}`}>
+            {localOnly && <Icon name="check" size={16} color="#FFFFFF" />}
+          </View>
+          <View className="flex-1 gap-0.5">
+            <T size={14} weight="extra" color={plank.title}>Alleen lokaal bewaren</T>
+            <T size={12} color={plank.textSoft}>Niet uploaden; alleen beschikbaar op dit toestel.</T>
+          </View>
+        </Pressable>
+
         <FileChoice label="Compleet audiobestand" file={audio} onPress={() => chooseFile('audio')} />
         <FileChoice label="Omslagafbeelding" file={cover} onPress={() => chooseFile('cover')} />
 
         {error && <T size={14} color="#B3261E" accessibilityRole="alert">{error}</T>}
         {uploaded && (
           <View className="gap-1 rounded-2xl bg-plank-card p-4">
-            <T size={16} weight="extra" color={plank.accent}>Upload gelukt</T>
-            <T size={14}>{uploaded.title} · {formatDuration(uploaded.durationSeconds)} · {formatBytes(uploaded.fileSizeBytes)}</T>
-            <T size={12} color={plank.textSoft}>Boek-UUID: {uploaded.id}</T>
+            <T size={16} weight="extra" color={plank.accent}>{uploaded.localOnly ? 'Lokaal opgeslagen' : 'Upload gelukt'}</T>
+            <T size={14}>
+              {uploaded.localOnly
+                ? `${uploaded.title} · ${formatBytes(uploaded.fileSizeBytes)}`
+                : `${uploaded.title} · ${formatDuration(uploaded.durationSeconds)} · ${formatBytes(uploaded.fileSizeBytes)}`}
+            </T>
+            {!uploaded.localOnly && <T size={12} color={plank.textSoft}>Boek-UUID: {uploaded.id}</T>}
           </View>
         )}
 
         <PillButton
-          label={busy ? 'Uploaden…' : 'Upload audioboek'}
+          label={busy ? (localOnly ? 'Lokaal opslaan…' : 'Uploaden…') : localOnly ? 'Lokaal opslaan' : 'Upload audioboek'}
           onPress={submit}
           disabled={busy || !title.trim() || !description.trim() || !audio || !cover}
         />

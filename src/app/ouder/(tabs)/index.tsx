@@ -102,9 +102,15 @@ function Today({ childId, onSelectBook }: { childId: string; onSelectBook: (chil
                   <T size={21} weight="extra" color={plank.title}>
                     {book.title}
                   </T>
-                  <T size={13}>Compleet luisterboek · {Math.floor(duration / 60)} min</T>
-                  <ProgressBar value={progress} height={7} />
-                  <T size={13}>{position > 0 ? `${clock(elapsed)} van ${clock(duration)} geluisterd` : 'Nog niet begonnen'}</T>
+                  <T size={13}>
+                    {book.localOnly ? 'Alleen opgeslagen op dit toestel' : `Compleet luisterboek · ${Math.floor(duration / 60)} min`}
+                  </T>
+                  {!book.localOnly && (
+                    <>
+                      <ProgressBar value={progress} height={7} />
+                      <T size={13}>{position > 0 ? `${clock(elapsed)} van ${clock(duration)} geluisterd` : 'Nog niet begonnen'}</T>
+                    </>
+                  )}
                 </View>
               </View>
               <PillButton

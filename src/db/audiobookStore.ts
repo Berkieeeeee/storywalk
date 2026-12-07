@@ -9,6 +9,22 @@ export type LocalPlaybackPosition = {
   updatedAt: string;
 };
 
+export type LocalAudiobookDTO = Omit<AudiobookCatalogDTO, 'description'> & {
+  description: string;
+  localOnly: true;
+  localAudioUri: string;
+  localCoverUri: string;
+};
+
+type LocalAudiobookRow = {
+  id: string;
+  title: string;
+  description: string;
+  audio_uri: string;
+  cover_uri: string;
+  file_size_bytes: number;
+};
+
 type AudiobookDownload = {
   local_file_uri: string | null;
   file_size_bytes: number | null;
@@ -69,10 +85,14 @@ export async function replaceAudiobookCatalog(db: SQLiteDatabase, books: Audiobo
       : await db.getAllAsync<{ local_file_uri: string | null }>('SELECT local_file_uri FROM audiobook_downloads');
     if (ids.length) {
       await db.runAsync(`DELETE FROM audiobook_downloads WHERE book_code NOT IN (${placeholders(ids.length)})`, ids);
-      await db.runAsync(`DELETE FROM audiobook_playback_positions WHERE book_code NOT IN (${placeholders(ids.length)})`, ids);
+      await db.runAsync(
+        `DELETE FROM audiobook_playback_positions
+          WHERE book_code NOT LIKE 'local-%' AND book_code NOT IN (${placeholders(ids.length)})`,
+        ids,
+      );
     } else {
       await db.runAsync('DELETE FROM audiobook_downloads');
-      await db.runAsync('DELETE FROM audiobook_playback_positions');
+      await db.runAsync("DELETE FROM audiobook_playback_positions WHERE book_code NOT LIKE 'local-%'");
     }
     await db.runAsync('DELETE FROM audiobook_catalog');
     await writeAudiobookCatalog(db, books, cachedAt);
@@ -92,6 +112,120 @@ export function getCachedAudiobookCatalog(db: SQLiteDatabase) {
 
 export async function cacheAudiobook(db: SQLiteDatabase, book: AudiobookCatalogDTO) {
   await cacheAudiobookCatalog(db, [book]);
+}
+
+export async function saveLocalAudiobook(db: SQLiteDatabase, book: LocalAudiobookDTO) {
+  await db.runAsync(
+    `INSERT INTO device_audiobooks (id, title, description, audio_uri, cover_uri, file_size_bytes, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(id) DO UPDATE SET
+       title = excluded.title,
+       description = excluded.description,
+       audio_uri = excluded.audio_uri,
+       cover_uri = excluded.cover_uri,
+       file_size_bytes = excluded.file_size_bytes`,
+    book.id,
+    book.title,
+    book.description,
+    book.localAudioUri,
+    book.localCoverUri,
+    book.fileSizeBytes,
+    new Date().toISOString(),
+  );
+}
+
+export async function getLocalAudiobookCatalog(db: SQLiteDatabase): Promise<LocalAudiobookDTO[]> {
+  const rows = await db.getAllAsync<LocalAudiobookRow>(
+    `SELECT id, title, description, audio_uri, cover_uri, file_size_bytes
+       FROM device_audiobooks ORDER BY title COLLATE NOCASE`,
+  );
+  return rows.map((row) => ({
+    id: row.id,
+    title: row.title,
+    description: row.description,
+    coverImagePath: null,
+    durationSeconds: 0,
+    fileSizeBytes: row.file_size_bytes,
+    localOnly: true,
+    localAudioUri: row.audio_uri,
+    localCoverUri: row.cover_uri,
+  }));
+}
+
+export async function getLocalAudiobook(db: SQLiteDatabase, id: string): Promise<LocalAudiobookDTO | null> {
+  const row = await db.getFirstAsync<LocalAudiobookRow>(
+    `SELECT id, title, description, audio_uri, cover_uri, file_size_bytes
+       FROM device_audiobooks WHERE id = ?`,
+    id,
+  );
+  if (!row) return null;
+  return {
+    id: row.id,
+    title: row.title,
+    description: row.description,
+    coverImagePath: null,
+    durationSeconds: 0,
+    fileSizeBytes: row.file_size_bytes,
+    localOnly: true,
+    localAudioUri: row.audio_uri,
+    localCoverUri: row.cover_uri,
+  };
+}
+
+export async function saveLocalAudiobookSelection(db: SQLiteDatabase, childId: string, audiobookId: string) {
+  await db.runAsync(
+    `INSERT INTO device_audiobook_selections (child_id, audiobook_id) VALUES (?, ?)
+     ON CONFLICT(child_id) DO UPDATE SET audiobook_id = excluded.audiobook_id`,
+    childId,
+    audiobookId,
+  );
+}
+
+export async function clearLocalAudiobookSelection(db: SQLiteDatabase, childId: string) {
+  await db.runAsync('DELETE FROM device_audiobook_selections WHERE child_id = ?', childId);
+}
+
+export async function getLocalAudiobookSelections(db: SQLiteDatabase, childIds: string[]) {
+  if (childIds.length === 0) return new Map<string, string>();
+  const rows = await db.getAllAsync<{ child_id: string; audiobook_id: string }>(
+    `SELECT child_id, audiobook_id FROM device_audiobook_selections
+      WHERE child_id IN (${placeholders(childIds.length)})`,
+    childIds,
+  );
+  return new Map(rows.map((row) => [row.child_id, row.audiobook_id]));
+}
+
+export async function getBlockedAudiobookIds(db: SQLiteDatabase, childId: string) {
+  const rows = await db.getAllAsync<{ audiobook_id: string }>(
+    'SELECT audiobook_id FROM device_child_audiobook_blocks WHERE child_id = ?',
+    childId,
+  );
+  return new Set(rows.map((row) => row.audiobook_id));
+}
+
+export async function isAudiobookAllowed(db: SQLiteDatabase, childId: string, audiobookId: string) {
+  const row = await db.getFirstAsync<{ audiobook_id: string }>(
+    'SELECT audiobook_id FROM device_child_audiobook_blocks WHERE child_id = ? AND audiobook_id = ?',
+    childId,
+    audiobookId,
+  );
+  return !row;
+}
+
+export async function setAudiobookAllowed(db: SQLiteDatabase, childId: string, audiobookId: string, allowed: boolean) {
+  if (allowed) {
+    await db.runAsync(
+      'DELETE FROM device_child_audiobook_blocks WHERE child_id = ? AND audiobook_id = ?',
+      childId,
+      audiobookId,
+    );
+    return;
+  }
+  await db.runAsync(
+    'INSERT OR IGNORE INTO device_child_audiobook_blocks (child_id, audiobook_id) VALUES (?, ?)',
+    childId,
+    audiobookId,
+  );
 }
 
 export async function getCachedAudiobook(db: SQLiteDatabase, code: string) {

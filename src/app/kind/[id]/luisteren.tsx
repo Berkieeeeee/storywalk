@@ -10,7 +10,7 @@ import { Glyph } from '@/components/Glyph';
 import { Image } from '@/components/NativeWindImage';
 import { PillButton, ProgressBar, RoundButton, T } from '@/components/plank';
 import { clock } from '@/data/tijd';
-import { getAudiobookDownload, getPlaybackPosition } from '@/db/audiobookStore';
+import { getAudiobookDownload, getPlaybackPosition, isAudiobookAllowed } from '@/db/audiobookStore';
 import { useWalkingDetection } from '@/hooks/useWalkingDetection';
 import { WalkingDetection, type WalkingState, type WalkingUpdate } from '@/platform/walking/WalkingDetection';
 import {
@@ -169,12 +169,21 @@ export default function Luisterboek() {
     setSource(null);
     preparedUri.current = null;
     (async () => {
+      const allowed = await isAudiobookAllowed(db, child.id, bookCode);
+      if (!active) return;
+      if (!allowed) {
+        setError('Een ouder heeft dit luisterboek niet toegestaan.');
+        setLoading(false);
+        return;
+      }
       const saved = await getPlaybackPosition(db, child.id, bookCode);
-      const previousDownload = await getAudiobookDownload(db, accountId, bookCode);
-      let hasDownload = false;
-      if (previousDownload?.local_file_uri) {
-        const info = await FileSystem.getInfoAsync(previousDownload.local_file_uri);
-        hasDownload = info.exists && (info.size === undefined || info.size > 0);
+      let hasDownload = !!book.localOnly;
+      if (!book.localOnly) {
+        const previousDownload = await getAudiobookDownload(db, accountId, bookCode);
+        if (previousDownload?.local_file_uri) {
+          const info = await FileSystem.getInfoAsync(previousDownload.local_file_uri);
+          hasDownload = info.exists && (info.size === undefined || info.size > 0);
+        }
       }
       if (!active) return;
       const position = positionOverride.current ?? saved?.position_seconds ?? 0;
@@ -493,12 +502,20 @@ export default function Luisterboek() {
         )}
 
         <PillButton
-          label={downloading ? 'Downloaden…' : downloaded ? 'Opgeslagen voor offline luisteren' : 'Bewaar voor offline luisteren'}
+          label={
+            book?.localOnly
+              ? 'Alleen op dit toestel opgeslagen'
+              : downloading
+                ? 'Downloaden…'
+                : downloaded
+                  ? 'Opgeslagen voor offline luisteren'
+                  : 'Bewaar voor offline luisteren'
+          }
           variant="secondary"
           height={46}
           size={15}
           onPress={download}
-          disabled={downloading || downloaded || !accountId}
+          disabled={book?.localOnly || downloading || downloaded || !accountId}
           className="border border-plank-line"
         />
 

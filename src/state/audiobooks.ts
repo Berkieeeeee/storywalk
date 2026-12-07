@@ -1,16 +1,87 @@
 import * as FileSystem from 'expo-file-system/legacy';
 import type { SQLiteDatabase } from 'expo-sqlite';
 import { AccountError, OFFLINE } from './accounts';
+import { nieuwLokaalId } from '@/db/additiveEvents';
 import {
   cacheAudiobook,
   clearAudiobookDownloads,
   getAudiobookDownload,
   getCachedAudiobook,
+  getLocalAudiobook,
   replaceAudiobookCatalog,
+  saveLocalAudiobook,
   saveAudiobookDownload,
   setAudiobookDownloadStatus,
+  type LocalAudiobookDTO,
 } from '@/db/audiobookStore';
 import { getAudiobook, getAudiobookCatalog, getAudiobookDownloadUrl } from './database';
+
+type PickedFile = {
+  uri: string;
+  name: string;
+  mimeType?: string | null;
+};
+
+function extension(file: PickedFile, allowed: string[], mimeExtensions: Record<string, string>) {
+  const found = /\.([a-z0-9]+)$/i.exec(file.name)?.[1]?.toLowerCase();
+  if (found && allowed.includes(found)) return found;
+  const fromMime = file.mimeType ? mimeExtensions[file.mimeType] : undefined;
+  if (fromMime) return fromMime;
+  throw new Error(`Bestandstype van "${file.name}" wordt niet ondersteund.`);
+}
+
+export async function createLocalAudiobook(
+  db: SQLiteDatabase,
+  title: string,
+  description: string,
+  audio: PickedFile,
+  cover: PickedFile,
+): Promise<LocalAudiobookDTO> {
+  const directory = FileSystem.documentDirectory;
+  if (!directory) throw new Error('Bestandsopslag is niet beschikbaar op dit toestel.');
+  const id = `local-${await nieuwLokaalId(db)}`;
+  const folder = `${directory}storywalk-local-audiobooks/${id}/`;
+  const audioExtension = extension(audio, ['mp3', 'm4a', 'aac'], {
+    'audio/mpeg': 'mp3',
+    'audio/mp4': 'm4a',
+    'audio/aac': 'aac',
+    'audio/x-m4a': 'm4a',
+  });
+  const coverExtension = extension(cover, ['jpg', 'jpeg', 'png', 'webp'], {
+    'image/jpeg': 'jpg',
+    'image/png': 'png',
+    'image/webp': 'webp',
+  });
+  const audioUri = `${folder}audio.${audioExtension}`;
+  const coverUri = `${folder}cover.${coverExtension}`;
+
+  await FileSystem.makeDirectoryAsync(folder, { intermediates: true });
+  try {
+    await FileSystem.copyAsync({ from: audio.uri, to: audioUri });
+    await FileSystem.copyAsync({ from: cover.uri, to: coverUri });
+    const info = await FileSystem.getInfoAsync(audioUri);
+    if (!info.exists || !info.size) throw new Error('Het gekopieerde audiobestand is leeg.');
+
+    const book: LocalAudiobookDTO = {
+      id,
+      title,
+      description,
+      coverImagePath: null,
+      durationSeconds: 0,
+      fileSizeBytes: info.size,
+      localOnly: true,
+      localAudioUri: audioUri,
+      localCoverUri: coverUri,
+    };
+    await saveLocalAudiobook(db, book);
+    return book;
+  } catch (error) {
+    await FileSystem.deleteAsync(folder, { idempotent: true }).catch((cleanupError: unknown) =>
+      console.warn('Onvolledige lokale audioboekbestanden opruimen mislukt:', cleanupError),
+    );
+    throw error;
+  }
+}
 
 async function cachedMetadataForStory(db: SQLiteDatabase, code: string) {
   return getCachedAudiobook(db, code);
@@ -28,6 +99,15 @@ export async function refreshAudiobookCatalog(db: SQLiteDatabase) {
 }
 
 export async function resolveAudiobookSource(db: SQLiteDatabase, parentId: string, code: string) {
+  const localBook = await getLocalAudiobook(db, code);
+  if (localBook) {
+    const info = await FileSystem.getInfoAsync(localBook.localAudioUri);
+    if (!info.exists || (info.size !== undefined && info.size === 0)) {
+      throw new AccountError(`Het lokale audiobestand van "${localBook.title}" ontbreekt op dit toestel.`);
+    }
+    return { uri: localBook.localAudioUri, metadata: localBook, expiresAt: null };
+  }
+
   let cachedMetadata = await cachedMetadataForStory(db, code);
   const download = await getAudiobookDownload(db, parentId, code);
   if (download?.local_file_uri) {
