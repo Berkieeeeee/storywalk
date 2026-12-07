@@ -1,8 +1,9 @@
 import { router } from 'expo-router';
 import React from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
+import { Glyph } from '@/components/Glyph';
 import { Icon } from '@/components/Icon';
-import { Avatar, CircleButton, Screen, Txt } from '@/components/ui';
+import { Avatar, Screen, Txt } from '@/components/ui';
 import { useReader } from '@/hooks/useReader';
 import { kindportaal, useApp } from '@/state/AppState';
 import { colors } from '@/theme';
@@ -14,7 +15,14 @@ export default function KindKiezen() {
   return (
     <Screen className="gap-[26px]">
       <View className="mt-5 flex-row items-center gap-3.5">
-        <CircleButton icon="reader" label="Lees de vraag voor" size={64} bg={colors.clay} color={colors.white} onPress={() => read('Wie gaat er lopen?')} />
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Lees de vraag voor"
+          onPress={() => read('Wie gaat er lopen?')}
+          className="h-16 w-16 items-center justify-center rounded-full border border-line bg-card active:opacity-80"
+        >
+          <Glyph name="volume-24" size={30} />
+        </Pressable>
         <Txt variant="title" className="flex-1">
           Wie gaat er lopen?
         </Txt>

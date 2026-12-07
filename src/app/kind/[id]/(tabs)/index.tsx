@@ -3,10 +3,10 @@ import React, { useState } from 'react';
 import { LayoutChangeEvent, Pressable, ScrollView, View } from 'react-native';
 import { Path } from 'react-native-svg';
 import { AudiobookCover } from '@/components/AudiobookCover';
+import { Glyph } from '@/components/Glyph';
 import { Icon } from '@/components/Icon';
 import { Svg } from '@/components/NativeWindSvg';
-import { Avatar, Button, CircleButton, Footprints, Screen } from '@/components/ui';
-import { Glyph } from '@/components/Glyph';
+import { Avatar, Button, Footprints, Screen } from '@/components/ui';
 import { useReader } from '@/hooks/useReader';
 import { useAudiobookAccess } from '@/hooks/useAudiobookAccess';
 import { todayKey, useApp } from '@/state/AppState';
@@ -59,9 +59,9 @@ export default function Avonturenpad() {
           <Avatar avatar={child.avatar} size={56} border={colors.card} />
         </Pressable>
         <Footprints filled={feet} />
-        <CircleButton
-          icon="reader"
-          label="Voorlezen"
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Voorlezen"
           onPress={() =>
             read(
               books.length
@@ -71,7 +71,10 @@ export default function Avonturenpad() {
                   : `Hoi ${child.name}! Er staan nog geen luisterboeken klaar.`,
             )
           }
-        />
+          className="h-14 w-14 items-center justify-center rounded-full border border-line bg-card active:opacity-80"
+        >
+          <Glyph name="volume-24" size={26} />
+        </Pressable>
       </View>
 
       <View className="relative flex-1" onLayout={onLayout}>
