@@ -61,7 +61,6 @@ export function TabBar(props: BottomTabBarProps) {
 
 const KID_TABS: Record<string, { label: string; image: ImageKey }> = {
   index: { label: 'Avontuur', image: 'bospad' },
-  stickers: { label: 'Stickers', image: 'pip' },
   schatten: { label: 'Beloningen', image: 'konijn' },
 };
 

@@ -3,9 +3,6 @@ import { useSQLiteContext } from 'expo-sqlite';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState as RNAppState } from 'react-native';
 import type { AvatarKey } from '@/data/images';
-import { stories, Story } from '@/data/stories';
-import { Account, AccountError, checkPassword, createAccount, currentAccount, OFFLINE, onSignedOut, removeAccount, signIn, signOut } from './accounts';
-import { createChild, purchaseReward } from './database';
 import {
   clearLocalAudiobookSelection,
   getCachedAudiobookCatalog,
@@ -15,7 +12,8 @@ import {
 } from '@/db/audiobookStore';
 import { nieuwLokaalId } from '@/db/stappen';
 import type { AudiobookCatalogDTO } from './dto';
-import { Account, checkPassword, createAccount, currentAccount, onSignedOut, removeAccount, signIn, signOut } from './accounts';
+import { Account, AccountError, checkPassword, createAccount, currentAccount, OFFLINE, onSignedOut, removeAccount, signIn, signOut } from './accounts';
+import { purchaseReward } from './database';
 import { clearDownloadedAudiobooks, refreshAudiobookCatalog as fetchAudiobookCatalog } from './audiobooks';
 import { unregisterPushNotifications } from './pushNotifications';
 import { clearCache, deletePin, getPin, loadCache, loadPinLock, NO_PIN_LOCK, PinLock, savePinLock, setPin } from './storage';
@@ -44,7 +42,6 @@ export type Child = {
   points: number;
   pointTransactions: PointTransaction[];
   unlockedRewards: string[];
-  /** Stapjes per dag, sleutel is YYYY-MM-DD. */
   /** Legacy step totals per day, keyed by YYYY-MM-DD. */
   days: Record<string, number>;
   /** Seconden voorgelezen per dag, sleutel is YYYY-MM-DD. */
@@ -62,11 +59,13 @@ export type PointTransaction = {
   reason: string;
 };
 
+export type RewardType = 'character' | 'cosmetic' | 'sticker';
+
 export type Reward = {
   id: string;
   name: string;
   description: string | null;
-  rewardType: string;
+  rewardType: RewardType;
   modelAssetKey: string | null;
   stickerAssetKey: string | null;
   pointsCost: number;
@@ -81,7 +80,6 @@ export type State = {
 const emptyState: State = { parentName: null, children: [], rewards: [] };
 
 export const defaultSettings: ChildSettings = { dailyGoal: 500, balanceTasks: true, fastTasks: false };
-const DAILY_GOAL_POINTS = 5;
 
 export function todayKey(date = new Date()) {
   const y = date.getFullYear();
@@ -144,7 +142,7 @@ type Ctx = {
   checkPassword: (password: string) => Promise<boolean>;
   /** Verwijdert het account uit de database. Log daarna uit met logout. */
   deleteAccount: () => Promise<void>;
-  /** Maakt lokaal een kindprofiel aan; de backend synchroniseert dit zodra er verbinding is. */
+  /** Maakt het kind aan in de database; daarvoor is internet nodig. */
   addChild: (name: string, avatar: AvatarKey) => Promise<void>;
   /** Verwijdert het kind uit de database; daarvoor is internet nodig. */
   removeChild: (id: string) => Promise<void>;
@@ -166,7 +164,7 @@ const AppContext = createContext<Ctx | null>(null);
 function makeChild(id: string, name: string, avatar: AvatarKey, audiobookId: string | null): Child {
   return {
     id,
-    rewardChildId: null,
+    rewardChildId: id,
     name,
     avatar,
     settings: { ...defaultSettings },
@@ -181,19 +179,6 @@ function makeChild(id: string, name: string, avatar: AvatarKey, audiobookId: str
     progress: {},
     stickers: [],
   };
-}
-
-function addDailyGoalPoints(child: Child, date: string): Child {
-  const transactionId = `daily-goal:${child.id}:${date}`;
-  if (
-    !child.rewardChildId ||
-    (child.days[date] ?? 0) < child.settings.dailyGoal ||
-    child.pointTransactions.some((t) => t.id === transactionId)
-  ) {
-    return child;
-  }
-  const pointTransactions = [...child.pointTransactions, { id: transactionId, amount: DAILY_GOAL_POINTS, reason: 'dagdoel' }];
-  return { ...child, pointTransactions, points: child.points + DAILY_GOAL_POINTS };
 }
 
 /** Zo lang mag de app tijdens een systeemvenster weg zijn zonder dat de ouderomgeving op slot gaat. */
@@ -264,9 +249,6 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       loadPinLock(acc.id).catch(() => NO_PIN_LOCK),
     ]);
     const empty: State = { parentName: acc.parentName || null, children: [], rewards: [] };
-    const s = new Sync(acc.id, cache ?? { state: empty, remote: empty }, db);
-    await s.loadSteps().catch((e: unknown) => console.warn('[stappen]', e));
-    const empty: State = { parentName: acc.parentName || null, children: [] };
     const s = new Sync(
       acc.id,
       cache ?? { state: empty, remote: empty, remoteInitialized: false },
@@ -373,17 +355,12 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
 
   const updateChild = useCallback((id: string, fn: (c: Child) => Child) => {
     setState((s) => {
-      const current = s.children.find((c) => c.id === id);
+      const current = s.children.find((child) => child.id === id);
       if (!current) return s;
       const updated = fn(current);
-      return updated === current ? s : { ...s, children: s.children.map((c) => (c.id === id ? updated : c)) };
+      return updated === current ? s : { ...s, children: s.children.map((child) => (child.id === id ? updated : child)) };
     });
   }, []);
-
-  const addChild = useCallback(async (name: string, avatar: AvatarKey) => {
-    const created = await createChild(name, avatar);
-    const child = { ...makeChild(created.id, name, avatar), rewardChildId: created.rewardChildId };
-    setState((s) => ({ ...s, children: [...s.children, child] }));
   const setPlaybackPosition = useCallback((childId: string, bookCode: string, positionSeconds: number) => {
     sync.current?.updatePlaybackPosition(childId, bookCode, positionSeconds);
   }, []);
@@ -419,6 +396,33 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       setState((s) => ({ ...s, children: [...s.children, child] }));
     },
     [audiobooks, db],
+  );
+
+  const buyReward = useCallback(
+    async (id: string, rewardId: string) => {
+      const child = state.children.find((item) => item.id === id);
+      const reward = state.rewards.find((item) => item.id === rewardId);
+      if (!child?.rewardChildId || !reward || child.unlockedRewards.includes(rewardId)) return false;
+      if (sync.current && !(await sync.current.flush())) throw new AccountError(OFFLINE);
+
+      const result = await purchaseReward(child.rewardChildId, reward.id);
+      if (!result.purchased && !result.alreadyUnlocked) return false;
+
+      const transactionId = `reward:${child.rewardChildId}:${reward.id}`;
+      updateChild(id, (current) => ({
+        ...current,
+        points: result.pointsBalance,
+        unlockedRewards: current.unlockedRewards.includes(reward.id)
+          ? current.unlockedRewards
+          : [...current.unlockedRewards, reward.id],
+        pointTransactions:
+          result.purchased && reward.pointsCost > 0 && !current.pointTransactions.some((item) => item.id === transactionId)
+            ? [...current.pointTransactions, { id: transactionId, amount: -reward.pointsCost, reason: 'reward_purchase' }]
+            : current.pointTransactions,
+      }));
+      return true;
+    },
+    [state, updateChild],
   );
 
   const value = useMemo<Ctx>(
@@ -506,77 +510,11 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
 
       updateProfile: (id, patch) => updateChild(id, (c) => ({ ...c, ...patch })),
 
-      updateSettings: (id, patch) =>
-        updateChild(id, (c) => ({ ...c, settings: { ...c.settings, ...patch } })),
+      updateSettings: (id, patch) => updateChild(id, (c) => ({ ...c, settings: { ...c.settings, ...patch } })),
 
-      addSteps: (id, steps) => {
-        if (steps <= 0) return;
-        const key = todayKey();
-        // De stapjes gaan naar de lokale outbox en van daaruit naar de backend (zie sync.ts).
-        sync.current?.addSteps(id, key, steps);
-        updateChild(id, (c) => {
-          const p = progressFor(c, c.activeStoryId);
-          return addDailyGoalPoints({
-            ...c,
-            totalSteps: c.totalSteps + steps,
-            days: { ...c.days, [key]: (c.days[key] ?? 0) + steps },
-            progress: p.done ? c.progress : { ...c.progress, [c.activeStoryId]: { ...p, bank: p.bank + steps } },
-          }, key);
-        });
-      },
-
-      buyReward: async (id, rewardId) => {
-        const child = state.children.find((c) => c.id === id);
-        const reward = state.rewards.find((r) => r.id === rewardId);
-        if (!child?.rewardChildId || !reward || child.unlockedRewards.includes(rewardId)) return false;
-
-        if (sync.current && !(await sync.current.flush())) throw new AccountError(OFFLINE);
-        const result = await purchaseReward(child.id, reward.id);
-        if (!result.purchased && !result.alreadyUnlocked) return false;
-        const transactionId = `reward:${child.rewardChildId}:${reward.id}`;
-        updateChild(id, (c) => {
-          if (c.unlockedRewards.includes(reward.id)) {
-            return { ...c, points: result.pointsBalance };
-          }
-          const pointTransactions = !result.purchased || reward.pointsCost === 0 || c.pointTransactions.some((t) => t.id === transactionId)
-            ? c.pointTransactions
-            : [...c.pointTransactions, { id: transactionId, amount: -reward.pointsCost, reason: 'beloning' }];
-          return {
-            ...c,
-            points: result.pointsBalance,
-            pointTransactions,
-            unlockedRewards: [...c.unlockedRewards, reward.id],
-          };
-        });
-        return true;
-      },
-
-      addListened: (id, seconds) => {
-        if (seconds <= 0) return;
-        const key = todayKey();
-        sync.current?.addListeningSeconds(id, key, seconds);
-        updateChild(id, (c) => {
-          return { ...c, listened: { ...c.listened, [key]: (c.listened[key] ?? 0) + seconds } };
-        });
-      },
-
-      markUnlockSeen: (id, storyId) =>
-        updateChild(id, (c) => (c.seenUnlocks.includes(storyId) ? c : { ...c, seenUnlocks: [...c.seenUnlocks, storyId] })),
-
-      setActiveStory: (id, storyId) => updateChild(id, (c) => ({ ...c, activeStoryId: storyId })),
-
-      completeChapter: (id) =>
-        updateChild(id, (c) => {
-          const story = stories.find((s) => s.id === c.activeStoryId);
-          if (!story) return c;
-          const p = progressFor(c, story.id);
-          const next = p.chapter + 1;
-          const done = next >= story.chapters.length;
-          return {
-            ...c,
-            progress: { ...c.progress, [story.id]: { chapter: done ? p.chapter : next, bank: 0, done } },
-            stickers: done && !c.stickers.includes(story.id) ? [...c.stickers, story.id] : c.stickers,
       addSteps,
+
+      buyReward,
 
       addListened,
 
@@ -619,7 +557,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         setHasPin(true);
       },
     }),
-    [ready, account, hasPin, justRegistered, state, audiobooks, audiobooksLoading, audiobooksError, refreshAudiobooks, addLocalAudiobook, parentUnlocked, pinLock, open, close, updateChild, addChild, updatePinLock, allowSystemDialog, setPlaybackPosition, addSteps, addListened, db],
+    [ready, account, hasPin, justRegistered, state, audiobooks, audiobooksLoading, audiobooksError, refreshAudiobooks, addLocalAudiobook, parentUnlocked, pinLock, open, close, updateChild, addChild, updatePinLock, allowSystemDialog, setPlaybackPosition, addSteps, buyReward, addListened, db],
   );
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;

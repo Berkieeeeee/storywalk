@@ -10,7 +10,7 @@ export const MIGRATIONS: string[] = [
   // 1. Legacy story catalog schema; retained because existing local databases already ran it.
   `
   CREATE TABLE audioboek (
-    code TEXT PRIMARY KEY NOT NULL,                -- dezelfde code als audiobooks.story_code via de backend
+    code TEXT PRIMARY KEY NOT NULL,                -- dezelfde code als in de tabel audioboek in Supabase
     titel TEXT NOT NULL,
     omslag TEXT NOT NULL,                          -- sleutel uit src/data/images.ts
     sticker TEXT NOT NULL,                         -- sleutel uit src/data/images.ts
@@ -66,44 +66,17 @@ export const MIGRATIONS: string[] = [
   );
   `,
 
-  // 3. Stapjes per kind per dag, zoals de stappenteller ze telt. Deltas gaan naar de backend-outbox
-  // (zie stappen.ts en src/state/sync.ts).
-  `
-  CREATE TABLE stappen (
-    kind_id TEXT NOT NULL,                         -- UUID van het kind, of een legacy numeriek id als tekst
   // 3. Legacy step totals retained for existing account snapshots and database compatibility.
   `
   CREATE TABLE stappen (
     kind_id TEXT NOT NULL,                         -- id van het kind: nieuwe UUID of oud account_id als tekst
     datum TEXT NOT NULL,                           -- YYYY-MM-DD, de datum op de telefoon
     aantal INTEGER NOT NULL DEFAULT 0 CHECK (aantal >= 0),
-    verstuurd INTEGER NOT NULL DEFAULT 0 CHECK (verstuurd >= 0), -- bevestigd aantal in de backend
+    verstuurd INTEGER NOT NULL DEFAULT 0 CHECK (verstuurd >= 0), -- het aantal dat al in Supabase staat
     PRIMARY KEY (kind_id, datum)
   );
   `,
 
-  // 4. Retry-veilige stap- en luistertijd-events voor de backend-sync.
-  `
-  CREATE TABLE additive_outbox (
-    event_id TEXT PRIMARY KEY NOT NULL,
-    kind_id TEXT NOT NULL,
-    datum TEXT NOT NULL,
-    delta INTEGER NOT NULL CHECK (delta > 0),
-    metric TEXT NOT NULL CHECK (metric IN ('steps', 'listeningSeconds'))
-  );
-
-  INSERT INTO additive_outbox (event_id, kind_id, datum, delta, metric)
-  SELECT
-    lower(hex(randomblob(4))) || '-' || lower(hex(randomblob(2))) || '-' ||
-    lower(hex(randomblob(2))) || '-' || lower(hex(randomblob(2))) || '-' ||
-    lower(hex(randomblob(6))),
-    kind_id,
-    datum,
-    aantal - verstuurd,
-    'steps'
-  FROM stappen
-  WHERE aantal > verstuurd;
-  `,
   // 4. Listening totals and legacy story progress kept for backward compatibility.
   `
   -- Seconden voorgelezen per kind per dag.
@@ -334,5 +307,7 @@ export const MIGRATIONS: string[] = [
   ALTER TABLE sync_cache
     ADD COLUMN remote_initialized INTEGER NOT NULL DEFAULT 1 CHECK (remote_initialized IN (0, 1));
   `,
+  // 12. Compatibility slot for devices that previously ran the points-branch migration sequence.
+  `SELECT 1;`,
 
 ];

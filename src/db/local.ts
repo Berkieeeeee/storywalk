@@ -61,13 +61,27 @@ async function migrate(db: SQLiteDatabase) {
 /** Expo Go keeps this file across branches, so its version can outlive its actual table schema. */
 async function repairLocalSchema(db: SQLiteDatabase) {
   await withSerializedTransaction(db, async () => {
-    for (const migration of MIGRATIONS.slice(3, 6)) {
+    // Shared SQLite files can carry migration versions from another branch.
+    for (const migration of [MIGRATIONS[3], MIGRATIONS[4], MIGRATIONS[5], MIGRATIONS[7]]) {
       const idempotent = migration
         .replace(/\bCREATE TABLE\b/g, 'CREATE TABLE IF NOT EXISTS')
         .replace(/\bCREATE UNIQUE INDEX\b/g, 'CREATE UNIQUE INDEX IF NOT EXISTS')
         .replace(/\bCREATE INDEX\b/g, 'CREATE INDEX IF NOT EXISTS');
       await db.execAsync(idempotent);
     }
+
+    const legacyOutbox = await db.getFirstAsync<{ name: string }>(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'additive_outbox'",
+    );
+    if (legacyOutbox) {
+      // Move only unacknowledged events before retiring the older outbox.
+      await db.runAsync(
+        `INSERT OR IGNORE INTO pending_additive_events (event_id, child_id, event_date, metric, delta)
+         SELECT event_id, kind_id, datum, metric, delta FROM additive_outbox`,
+      );
+      await db.execAsync('DROP TABLE additive_outbox');
+    }
+
     const cacheColumns = await db.getAllAsync<{ name: string }>('PRAGMA table_info(sync_cache)');
     if (!cacheColumns.some((column) => column.name === 'remote_initialized')) {
       await db.execAsync(

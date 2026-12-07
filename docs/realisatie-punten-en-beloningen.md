@@ -23,7 +23,7 @@ De nieuwe UUID-migratie wijzigt geen bestaande RLS-policies. De legacy-migraties
 
 - De frontend gebruikt Supabase Auth voor aanmelden en stuurt account- en beloningsverzoeken met het access token naar de StoryWalk-backend.
 - Accountstatus, instellingen, verhaalvoortgang, toevoegen/verwijderen van kinderen en accountverwijdering gebruiken de bestaande `/api/sync`-integratie.
-- Stap- en luistertijdevents worden met vaste UUID’s in een SQLite-outbox opgeslagen. Een event wordt pas uit die outbox verwijderd als de backend het heeft bevestigd; retries tellen daardoor geen stapjes dubbel.
+- Stap- en luistertijdevents worden met vaste UUID’s in een SQLite-outbox opgeslagen. Een event wordt pas uit die outbox verwijderd als de backend het heeft bevestigd; retries tellen daardoor geen stapjes dubbel. Oude, nog niet bevestigde events uit de vorige outbox worden bij het opstarten overgezet.
 - Verhaalcodes worden bij sync omgezet naar audiobook-UUID’s en bij het ophalen weer naar lokale codes.
 - De beloningscatalogus, kindbalans, ontgrendelde beloningen en aankoop lopen via de backend; de aankoop wordt in de database-RPC atomisch afgehandeld.
 
@@ -33,7 +33,7 @@ De nieuwe UUID-migratie wijzigt geen bestaande RLS-policies. De legacy-migraties
 2. Koppel `audiobooks.story_code` aan `grote-bos`, `maanbos` en `kleine-rivier`. De migratie vult codes automatisch alleen in als de bekende titel uniek voorkomt; controleer afwijkende titels handmatig.
 3. Voer de nieuwe UUID-migratie uit in de testomgeving. Voer de legacy-migraties `20261113120000_koppeling_app.sql` en `20261203120000_punten_en_beloningen.sql` niet uit.
 4. Deploy `storywalk-backend` met `SUPABASE_URL` en `SUPABASE_SERVICE_ROLE_KEY` als servergeheimen.
-5. Configureer in de frontend `EXPO_PUBLIC_SUPABASE_URL`, `EXPO_PUBLIC_SUPABASE_KEY` en `EXPO_PUBLIC_STORYWALK_API_URL`.
+5. Configureer in de frontend `EXPO_PUBLIC_SUPABASE_URL`, `EXPO_PUBLIC_SUPABASE_KEY` en `EXPO_PUBLIC_BACKEND_URL`.
 6. Test aanmelden, kind toevoegen/verwijderen, offline stappen en luistertijd synchroniseren, verhaalvoortgang, dagdoelpunten, aankoop met onvoldoende saldo, aankoop, herhaalde aankoop en synchronisatie na een netwerkonderbreking.
 7. Pas na geslaagde test- en backupcontrole dezelfde migratie toe op productie.
 
