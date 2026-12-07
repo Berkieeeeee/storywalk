@@ -3,10 +3,11 @@ import * as FileSystem from 'expo-file-system/legacy';
 import { Redirect, router, useIsFocused, useLocalSearchParams } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { AppState, Platform, Pressable, ScrollView, View } from 'react-native';
+import { ActivityIndicator, AppState, Platform, Pressable, ScrollView, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { AudiobookCover } from '@/components/AudiobookCover';
 import { Glyph } from '@/components/Glyph';
+import { Icon } from '@/components/Icon';
 import { Image } from '@/components/NativeWindImage';
 import { PillButton, ProgressBar, RoundButton, T } from '@/components/plank';
 import { clock } from '@/data/tijd';
@@ -431,7 +432,7 @@ export default function Luisterboek() {
   };
 
   const download = async () => {
-    if (!accountId || downloading) return;
+    if (!accountId || downloading || downloaded || book?.localOnly) return;
     setDownloading(true);
     setError(null);
     try {
@@ -453,7 +454,7 @@ export default function Luisterboek() {
 
   return (
     <SafeAreaView className="flex-1 bg-plank-paper">
-      <ScrollView contentContainerClassName="flex-grow items-center gap-5 px-6 pt-2.5 pb-4">
+      <ScrollView contentContainerClassName="flex-grow items-center gap-10 px-6 pt-2.5 pb-4">
         <View className="self-stretch flex-row items-center justify-between">
           <RoundButton
             label="Speler sluiten"
@@ -467,7 +468,28 @@ export default function Luisterboek() {
           <T size={14} weight="extra" color={plank.accent}>
             Luisterboek
           </T>
-          <View className="w-11" />
+          {book && !book.localOnly ? (
+            <RoundButton
+              label={
+                downloading
+                  ? 'Audioboek downloaden…'
+                  : downloaded
+                    ? 'Audioboek staat offline op dit toestel'
+                    : 'Audioboek downloaden voor offline luisteren'
+              }
+              onPress={() => void download()}
+              disabled={!accountId || downloading || downloaded}
+              bg={plank.card}
+            >
+              {downloading ? (
+                <ActivityIndicator size="small" color={plank.accent} />
+              ) : (
+                <Icon name={downloaded ? 'check' : 'download'} size={22} color={plank.accent} />
+              )}
+            </RoundButton>
+          ) : (
+            <View className="w-11" />
+          )}
         </View>
 
         <AudiobookCover
@@ -535,35 +557,7 @@ export default function Luisterboek() {
           <SkipButton label={`${SKIP_SECONDS} seconden vooruit`} icon="rotate-cw-30" onPress={() => skip(SKIP_SECONDS)} />
         </View>
 
-        {loading && <T size={14}>Het luisterboek wordt klaargezet…</T>}
-        {error && (
-          <View className="self-stretch items-center gap-2">
-            <T size={14} color="#B3261E" accessibilityRole="alert">
-              {error}
-            </T>
-            <PillButton label="Opnieuw proberen" variant="secondary" height={42} size={15} onPress={retry} />
-          </View>
-        )}
-
-        <PillButton
-          label={
-            book?.localOnly
-              ? 'Alleen op dit toestel opgeslagen'
-              : downloading
-                ? 'Downloaden…'
-                : downloaded
-                  ? 'Opgeslagen voor offline luisteren'
-                  : 'Bewaar voor offline luisteren'
-          }
-          variant="secondary"
-          height={46}
-          size={15}
-          onPress={download}
-          disabled={book?.localOnly || downloading || downloaded || !accountId}
-          className="border border-plank-line"
-        />
-
-        <View className="mt-auto self-stretch flex-row items-center gap-3 rounded-3xl bg-plank-card p-[17px]">
+        <View className="-mt0 self-stretch flex-row items-center gap-3 rounded-3xl bg-plank-card p-[17px]">
           <Glyph name="footprints-28" />
           <View className="flex-1 gap-0.5">
             <T size={20} weight="extra" color={plank.title}>
@@ -593,6 +587,16 @@ export default function Luisterboek() {
           </View>
           <Glyph name="pip" size={42} />
         </View>
+
+        {loading && <T size={14}>Het luisterboek wordt klaargezet…</T>}
+        {error && (
+          <View className="self-stretch items-center gap-2">
+            <T size={14} color="#B3261E" accessibilityRole="alert">
+              {error}
+            </T>
+            <PillButton label="Opnieuw proberen" variant="secondary" height={42} size={15} onPress={retry} />
+          </View>
+        )}
       </ScrollView>
     </SafeAreaView>
   );
