@@ -12,7 +12,7 @@ import type {
   SyncResponseDTO,
 } from './dto';
 import { AccountError, OFFLINE } from './accounts';
-import type { State } from './AppState';
+import type { PointTransaction, Reward, State } from './AppState';
 import { ApiError, requestApi as apiRequest } from './api';
 
 async function requestApi<T>(path: string, init?: RequestInit): Promise<T> {
@@ -30,6 +30,104 @@ const isUuid = (value: string) =>
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
 
 const audiobookCoverUrlCache = new Map<string, AudiobookMediaUrlDTO>();
+
+type RewardState = {
+  pointsBalance: number;
+  pointTransactions: PointTransaction[];
+  unlockedRewardIds: string[];
+};
+
+type RewardPurchase = {
+  purchased: boolean;
+  alreadyUnlocked: boolean;
+  pointsBalance: number;
+};
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function isReward(value: unknown): value is Reward {
+  return (
+    isRecord(value) &&
+    typeof value.id === 'string' &&
+    typeof value.name === 'string' &&
+    (value.description === null || typeof value.description === 'string') &&
+    (value.rewardType === 'character' || value.rewardType === 'cosmetic' || value.rewardType === 'sticker') &&
+    (value.modelAssetKey === null || typeof value.modelAssetKey === 'string') &&
+    (value.stickerAssetKey === null || typeof value.stickerAssetKey === 'string') &&
+    typeof value.pointsCost === 'number' &&
+    Number.isFinite(value.pointsCost) &&
+    value.pointsCost >= 0
+  );
+}
+
+async function loadRewards(): Promise<Reward[]> {
+  const rows = await requestApi<unknown>('/rewards');
+  if (!Array.isArray(rows)) throw new AccountError('De backend gaf geen geldige beloningenlijst terug.');
+  const parsed: Reward[] = [];
+  for (const row of rows) {
+    if (!isReward(row)) throw new AccountError('De backend gaf ongeldige beloningsgegevens terug.');
+    parsed.push(row);
+  }
+  return parsed;
+}
+
+async function loadChildRewardState(childId: string): Promise<RewardState> {
+  const result = await requestApi<unknown>(`/children/${encodeURIComponent(childId)}/rewards`);
+  if (
+    !isRecord(result) ||
+    typeof result.pointsBalance !== 'number' ||
+    !Number.isFinite(result.pointsBalance) ||
+    result.pointsBalance < 0 ||
+    !Array.isArray(result.pointTransactions) ||
+    !Array.isArray(result.unlockedRewardIds)
+  ) {
+    throw new AccountError('De backend gaf ongeldige puntengegevens terug.');
+  }
+  const pointTransactions: PointTransaction[] = [];
+  for (const transaction of result.pointTransactions) {
+    if (
+      !isRecord(transaction) ||
+      typeof transaction.id !== 'string' ||
+      typeof transaction.amount !== 'number' ||
+      !Number.isFinite(transaction.amount) ||
+      (transaction.reason !== 'daily_goal' && transaction.reason !== 'reward_purchase')
+    ) {
+      throw new AccountError('De backend gaf ongeldige puntentransacties terug.');
+    }
+    pointTransactions.push({
+      id: transaction.id,
+      amount: transaction.amount,
+      reason: transaction.reason,
+    });
+  }
+  const unlockedRewardIds: string[] = [];
+  for (const id of result.unlockedRewardIds) {
+    if (typeof id !== 'string') throw new AccountError('De backend gaf ongeldige ontgrendelde beloningen terug.');
+    unlockedRewardIds.push(id);
+  }
+  return { pointsBalance: result.pointsBalance, pointTransactions, unlockedRewardIds };
+}
+
+async function withRewardData(state: State): Promise<State> {
+  const [rewards, children] = await Promise.all([
+    loadRewards(),
+    Promise.all(
+      state.children.map(async (child) => {
+        const rewardState = await loadChildRewardState(child.id);
+        return {
+          ...child,
+          rewardChildId: child.id,
+          points: rewardState.pointsBalance,
+          pointTransactions: rewardState.pointTransactions,
+          unlockedRewards: rewardState.unlockedRewardIds,
+        };
+      }),
+    ),
+  ]);
+  return { ...state, children, rewards };
+}
 
 async function audiobookIds(db: SQLiteDatabase) {
   return getAudiobookIdMap(db);
@@ -73,10 +171,14 @@ function stateFromApi(state: NonNullable<SyncResponseDTO['state']>, audiobookCod
     }
     return {
       id: child.id,
+      rewardChildId: child.id,
       name: child.name,
       avatar: child.avatar,
       settings: child.settings,
       totalSteps: child.totalSteps ?? 0,
+      points: 0,
+      pointTransactions: [],
+      unlockedRewards: [],
       days: child.days ?? {},
       listened: child.listened ?? {},
       activeStoryId: child.activeStoryId ? fromId(child.activeStoryId) : '',
@@ -87,7 +189,7 @@ function stateFromApi(state: NonNullable<SyncResponseDTO['state']>, audiobookCod
       ),
     };
   });
-  return { parentName: state.parentName, children };
+  return { parentName: state.parentName, children, rewards: [] };
 }
 
 async function requestSync(body: SyncRequestDTO): Promise<SyncResponseDTO> {
@@ -118,7 +220,29 @@ export async function loadRemote(db: SQLiteDatabase): Promise<State> {
 export async function decodeRemoteState(db: SQLiteDatabase, state: AppStateDTO): Promise<State> {
   await applyRemoteTotals(db, state);
   const ids = await audiobookIds(db);
-  return stateFromApi(state, ids.byId);
+  return withRewardData(stateFromApi(state, ids.byId));
+}
+
+export async function purchaseReward(childId: string, rewardId: string): Promise<RewardPurchase> {
+  const result = await requestApi<unknown>(
+    `/children/${encodeURIComponent(childId)}/rewards/${encodeURIComponent(rewardId)}/purchase`,
+    { method: 'POST', body: JSON.stringify({}) },
+  );
+  if (
+    !isRecord(result) ||
+    typeof result.purchased !== 'boolean' ||
+    typeof result.alreadyUnlocked !== 'boolean' ||
+    typeof result.pointsBalance !== 'number' ||
+    !Number.isFinite(result.pointsBalance) ||
+    result.pointsBalance < 0
+  ) {
+    throw new AccountError('De backend gaf geen geldige reactie op de aankoop.');
+  }
+  return {
+    purchased: result.purchased,
+    alreadyUnlocked: result.alreadyUnlocked,
+    pointsBalance: result.pointsBalance,
+  };
 }
 
 async function applyRemoteTotals(db: SQLiteDatabase, state: AppStateDTO) {
@@ -138,8 +262,7 @@ export async function pushChanges(db: SQLiteDatabase, prev: State, next: State):
   if (!response.state || !Array.isArray(response.state.children)) {
     throw new AccountError('De server gaf geen geldige accountgegevens terug na synchronisatie.');
   }
-  await applyRemoteTotals(db, response.state);
-  return stateFromApi(response.state, ids.byId);
+  return decodeRemoteState(db, response.state);
 }
 
 export async function syncAdditiveEvents(

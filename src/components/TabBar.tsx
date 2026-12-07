@@ -61,8 +61,7 @@ export function TabBar(props: BottomTabBarProps) {
 
 const KID_TABS: Record<string, { label: string; image: ImageKey }> = {
   index: { label: 'Avontuur', image: 'bospad' },
-  stickers: { label: 'Stickers', image: 'pip' },
-  schatten: { label: 'Schatten', image: 'konijn' },
+  schatten: { label: 'Beloningen', image: 'konijn' },
 };
 
 /** Tabbalk van het kindportaal: grote plaatjes, zodat kinderen die nog niet lezen ook weten waar ze heen gaan. */

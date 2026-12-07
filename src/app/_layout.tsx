@@ -41,7 +41,7 @@ const routeName = (contextKey: string) =>
  * ontwikkelen maakt hij er ook een kopie van, zodat ze zonder verbinding met Metro te zien blijven
  * (src/data/lokaleKopie.ts). De iconen hoeven niet: die zitten in de code zelf (src/components/Glyph.tsx).
  *
- * Het 3D-model van de Schatten (2,6 MB) laadt op de achtergrond; op de telefoon staat het daarna
+ * Het 3D-model van de beloningen (2,6 MB) laadt op de achtergrond; op de telefoon staat het daarna
  * als bestand klaar, ook zonder verbinding.
  */
 function useAfbeeldingen() {

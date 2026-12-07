@@ -307,5 +307,7 @@ export const MIGRATIONS: string[] = [
   ALTER TABLE sync_cache
     ADD COLUMN remote_initialized INTEGER NOT NULL DEFAULT 1 CHECK (remote_initialized IN (0, 1));
   `,
+  // 12. Compatibility slot for devices that previously ran the points-branch migration sequence.
+  `SELECT 1;`,
 
 ];
