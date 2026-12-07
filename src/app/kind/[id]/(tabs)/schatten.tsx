@@ -93,7 +93,6 @@ function FittedModel({ uri }: { uri: string }) {
 
 function onCanvasCreated({ gl }: { gl: { forceContextLoss: () => void } }) {
   if (Platform.OS !== 'web') {
-    // Expo GL does not implement WEBGL_lose_context; R3F still disposes renderer resources.
     gl.forceContextLoss = () => {};
   }
 }

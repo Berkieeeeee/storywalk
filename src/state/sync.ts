@@ -377,6 +377,7 @@ export class Sync {
     ]);
     return {
       parentName: state.parentName,
+      rewards: state.rewards,
       children: state.children.map((c) => {
         const days = stappen.get(c.id) ?? {};
         const v = voortgang.get(c.id) ?? { progress: {}, stickers: [] };

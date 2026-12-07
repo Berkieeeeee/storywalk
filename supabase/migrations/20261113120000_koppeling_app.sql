@@ -1,3 +1,8 @@
+-- LEGACY schema only. Do not apply to the current UUID-based StoryWalk database.
+-- This file targets public.account and related legacy tables; production uses
+-- public.parents, public.children, child_step_days, and the backend sync RPCs.
+-- Use the current-schema migration(s) instead.
+--
 -- StoryWalk: alles wat de app nodig heeft in de database.
 --
 -- Draai dit één keer in Supabase: SQL Editor → New query → dit bestand plakken → Run.

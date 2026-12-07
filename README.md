@@ -63,7 +63,7 @@ De derde groep wordt niet met de hand bijgehouden: elk scherm dat niet in de eer
 De app gebruikt [Supabase](https://supabase.com). Eenmalig instellen:
 
 1. Zet in `.env` de project-URL en de **publishable key** (Supabase → Project Settings → API Keys), plus `EXPO_PUBLIC_BACKEND_URL` met de basis-URL van de NestJS-backend. API-paden bevatten zelf al `/api`. Gebruik nooit een secret/service-role key in de app. `.env` staat niet in git; deel de waarden zelf met je team.
-2. Voer in Supabase SQL Editor de migraties in volgorde uit: `20261113120000_koppeling_app.sql`, `20261125120000_backend_sync.sql`, `20261126093000_playback_position_backend_sync.sql` en `20261127000000_use_audiobook_uuids.sql`. Ze zetten de login en het UUID-datamodel op, plus de beveiligde synchronisatie van app- en luisterpositiegegevens.
+2. Voer in Supabase SQL Editor de UUID/backend-migraties in volgorde uit: `20261125120000_backend_sync.sql`, `20261126093000_playback_position_backend_sync.sql` en `20261127000000_use_audiobook_uuids.sql`. Voer de legacy-migraties voor `public.account` niet uit op de huidige UUID-database.
 3. Start Expo opnieuw (`npx expo start -c`), zodat de waarden uit `.env` worden ingelezen.
 
 | Tabel | Wat erin staat |
@@ -78,13 +78,31 @@ De app gebruikt [Supabase](https://supabase.com). Eenmalig instellen:
 
 De legacy-tabellen `account`, `ouderlijk_toezicht` en de overige tabellen blijven staan voor compatibiliteit met bestaande deployments; de nieuwe app gebruikt ze niet meer voor synchronisatie.
 
-Appgegevens en luisterposities synchroniseren via de NestJS API (`POST /api/sync`); de app-client roept geen Supabase-tabellen rechtstreeks aan. Stuur bij iedere API-aanvraag het Supabase access token als `Authorization: Bearer <token>`. De API gebruikt beveiligde databasefuncties om gegevens op te halen, samen te voegen of op te slaan. De app-toestand gebruikt een revisie-gecontroleerde merge; luisterposities worden per kind en boek op tijdstempel samengevoegd. Op het toestel bewaart SQLite de offline kopie. Bij verbindingsfouten blijven wijzigingen lokaal bewaard en worden ze bij een volgende poging verstuurd; markeer wijzigingen pas als gesynchroniseerd nadat de API de merge heeft bevestigd. Accountverwijdering loopt ook via `POST /api/sync` (`action: "delete-account"`). Inloggen zelf blijft via Supabase Auth lopen.
+Appgegevens en luisterposities synchroniseren via de NestJS API (`POST /api/sync`); de app-client roept geen Supabase-tabellen rechtstreeks aan. Stuur bij iedere API-aanvraag het Supabase access token als `Authorization: Bearer <token>`. De API gebruikt beveiligde databasefuncties om gegevens op te halen, samen te voegen of op te slaan. De app-toestand gebruikt een revisie-gecontroleerde merge; luisterposities worden per kind en boek op tijdstempel samengevoegd. De acties zijn `ping`, `load`, `sync`, `sync-additive-events`, `sync-playback` en `delete-account`. Op het toestel bewaart SQLite de offline kopie. Bij verbindingsfouten blijven wijzigingen lokaal bewaard en worden ze bij een volgende poging verstuurd; markeer wijzigingen pas als gesynchroniseerd nadat de API de merge heeft bevestigd. Accountverwijdering loopt ook via `POST /api/sync`. Inloggen zelf blijft via Supabase Auth lopen.
+De productieomgeving gebruikt het UUID-schema met `parents`, `children`, `child_step_days`, `child_audiobook_goals`, `child_audiobook_unlocks`, `child_listening_days`, `rewards` en `child_rewards`. De frontend meldt zich aan bij Supabase Auth, maar haalt accountgegevens en beloningen via de NestJS-backend op. De service-role-key blijft uitsluitend op de server.
+
+**Belangrijk:** `20261113120000_koppeling_app.sql` en `20261203120000_punten_en_beloningen.sql` zijn legacy-migraties voor het oude `account`-schema. Voer die niet uit op de huidige database. De eerdere fout `relation "public.account" does not exist` komt doordat die migratie niet bij het live schema hoort. Gebruik alleen de nieuwe UUID-migratie nadat die eerst in een testproject is gecontroleerd:
+
+1. Configureer in de app `.env` met `EXPO_PUBLIC_SUPABASE_URL`, `EXPO_PUBLIC_SUPABASE_KEY` (publishable key) en `EXPO_PUBLIC_BACKEND_URL` (basis-URL van de gedeployde backend).
+2. Controleer en voer `supabase/migrations/20261204150000_punten_en_beloningen_uuid.sql` uit in een testdatabase. De migratie gebruikt `rewards.reward_cost`, vult lege prijzen met `0`, voegt de transactietabel en dagelijkse puntentoekenning toe, en maakt de aankoopfunctie voor de server.
+3. Controleer daarna `audiobooks.story_code`. De migratie koppelt de huidige lokale verhaalcodes aan de unieke titels `Pip en het grote bos`, `Het maanbos` en `De kleine rivier`. Als een titel afwijkt, koppel de betreffende rij handmatig met de juiste code (`grote-bos`, `maanbos` of `kleine-rivier`) voordat de app wordt getest.
+4. Deploy de backend uit `storywalk-backend` en configureer daar `SUPABASE_URL` en `SUPABASE_SERVICE_ROLE_KEY`. Zet de service-role-key nooit in Expo of `.env` van de frontend.
+5. Test registratie/inloggen, kind toevoegen/verwijderen, offline stappen synchroniseren, verhaalvoortgang en beloningaankopen in de testomgeving. Voer pas na die controle de migratie uit op productie.
+6. Start Expo opnieuw (`npx expo start -c`) zodat de nieuwe API-URL wordt ingelezen.
+
+Punten worden server-side toegekend: 5 punten wanneer de opgeslagen stapjes op de datum van een kind het door de ouder ingestelde dagdoel bereiken, maximaal één keer per kind per datum. Aankopen controleren eigenaarschap en saldo en boeken de uitgave plus ontgrendeling atomisch. Prijzen staan in `rewards.reward_cost`; een lege prijs wordt door de migratie `0` (gratis).
+
+**Synchronisatie en offline gebruik.** Profiel- en voortgangswijzigingen gaan via `POST /api/sync`. Kinderen toevoegen/verwijderen en lopen/luisteren kunnen offline; de wijzigingen worden lokaal bewaard en later gesynchroniseerd. Stap- en luistertijdevents worden in SQLite in een outbox opgeslagen met een stabiele UUID; pas na bevestiging door de backend worden ze lokaal als verwerkt gemarkeerd. Hierdoor kan de app na een netwerkfout veilig opnieuw proberen zonder stappen dubbel te tellen. Beloningen kopen en aanmelden vereisen internet. De backend gebruikt de bestaande `sync_storywalk_*` RPC's met service-role-rechten.
+
+`audiobooks.story_code` is alleen bedoeld om overgebleven legacy-voortgang aan de UUID-catalogus te koppelen. De backend blijft de bron voor de live catalogus; verhaalteksten worden niet in de app meegeleverd.
+
+Zie [de realisatie en uitvoervolgorde](./docs/realisatie-punten-en-beloningen.md) voor de technische onderdelen en teststappen.
 
 ## TestFlight
 
 StoryWalk wordt alleen via TestFlight uitgebracht, voor iPhone. De browser en Expo Go zijn alleen om te ontwikkelen.
 
-Bouw je de app met EAS Build, dan gaat `.env` niet mee, omdat dat bestand niet in git staat. De app start dan niet. Zet daarom `EXPO_PUBLIC_SUPABASE_URL` en `EXPO_PUBLIC_SUPABASE_KEY` op expo.dev bij het project onder Environment variables:
+Bouw je de app met EAS Build, dan gaat `.env` niet mee, omdat dat bestand niet in git staat. Zet daarom `EXPO_PUBLIC_SUPABASE_URL`, `EXPO_PUBLIC_SUPABASE_KEY` en `EXPO_PUBLIC_BACKEND_URL` op expo.dev bij het project onder Environment variables:
 - environment `production`;
 - zichtbaarheid Plain text of Sensitive, niet Secret: een geheime variabele kan niet in de app terechtkomen.
 
@@ -105,7 +123,8 @@ De schermen gebruiken NativeWind 4 met Tailwind CSS 3. Gebruik `className`-utili
 | --- | --- |
 | Accountsysteem | `src/app/registreren.tsx` en `src/app/inloggen.tsx`: ouder registreert met naam, e-mailadres en wachtwoord, maakt daarna een eerste kindprofiel (`src/app/eerste-kind.tsx`) en kiest een pincode (`src/app/pincode.tsx`), en logt daarna in en uit. Accounts lopen via Supabase Auth (`src/state/accounts.ts`, zie Database) |
 | Ouderlijk toezicht | De ouderomgeving (`src/app/ouder/(tabs)/`) bevat Vandaag, de live luisterboekcatalogus, Locatie en accountinstellingen. Ouders beheren profielen via `src/app/ouder/kind.tsx` en hun account via `src/app/ouder/toezicht.tsx`. |
-| Kindportaal | `src/app/kind/[id]/(tabs)/` toont de live luisterboeken en 3D-schatten. |
+| Kindportaal | `src/app/kind/[id]/(tabs)/` toont het avonturenpad met de live luisterboeken en de beloningen. |
+| Punten en beloningen | Het backend kent 5 punten toe wanneer een kind zijn dagdoel haalt, maximaal eenmaal per dag. Saldo en aankopen zijn server-authoritatief; een aankoop wordt atomisch verwerkt via de NestJS API. |
 | Audioboeken afspelen | `src/app/kind/[id]/luisteren.tsx` speelt één compleet audiobestand af, ondersteunt pauzeren, 15 seconden terug/vooruit en offline downloaden. De luisterpositie wordt in seconden via de NestJS API gesynchroniseerd. |
 | Audioboeken uploaden | `src/app/ouder/(tabs)/upload.tsx` stuurt titel, beschrijving, één compleet audiobestand en omslag naar `POST /api/audiobooks/upload`. De backend maakt de UUID en bepaalt speelduur en bestandsgrootte. Zie `BACKEND_AUDIOBOOK_UPLOAD_HANDOFF.md`. |
 | Live catalogus | De app haalt metadata op via `GET /api/audiobooks` en bewaart de laatste catalogus in SQLite voor offline weergave. Er worden geen audioboeken of verhaalteksten in de app meegeleverd. |
@@ -119,13 +138,14 @@ Welkom ── Account maken (naam, e-mailadres en wachtwoord) ──┐
                                                                    geen pincode op dit toestel ──> pincode kiezen
                                                                    niets ──> Wie gaat er lopen?
 
-Wie gaat er luisteren? ── kind ──> KINDPORTAAL   tabbalk: Luisterboeken | Schatten
+Wie gaat er lopen? ── kind ──> KINDPORTAAL   tabbalk: Avontuur | Beloningen
                    ── Voor ouders ──> pincode ──> OUDEROMGEVING   tabbalk: Vandaag | Verhalen | Locatie | Ouders
                                       pincode vergeten ──> wachtwoord van het account ──> nieuwe pincode
 
 Kindportaal
-  Luisterboeken   live catalogus ──> compleet audioboek luisteren / offline bewaren
-  Schatten        3D-modellen om rond te draaien
+  Avontuur     live catalogus ──> compleet audioboek luisteren / offline bewaren
+  Beloningen   punten bekijken en modellen/stickers ontgrendelen
+  dagdoel      punten worden na serverbevestiging bijgewerkt
   figuurtje linksboven ──> kind kiezen
 
 Ouderomgeving
@@ -150,7 +170,7 @@ src/
     welkom.tsx, registreren.tsx, inloggen.tsx
     eerste-kind.tsx, pincode.tsx, pincode-vergeten.tsx
     kind/              kind kiezen
-      [id]/(tabs)/     live luisterboeken en schatten
+      [id]/(tabs)/     avonturenpad met live luisterboeken en beloningen
       [id]/            complete-audioboekspeler
     ouder/(tabs)/      ouderomgeving: Vandaag, Verhalen, Locatie, ouderoverzicht
     ouder/             kindaccount, ouderlijk toezicht
@@ -188,8 +208,13 @@ Tik op afspelen om de loopdetectie te starten. Het bestaande Expo Audio-luisterb
 - **iPhone:** `CMPedometer` levert stappen en pauze-/hervatevenementen van de gebruiker. De app ververst de sessiestappen bij terugkeer naar de voorgrond. iOS kan de app tijdens achtergrond-audio opschorten en garandeert niet dat Core Motion live callbacks blijven leveren of dat loopstatus op tijd wordt verwerkt terwijl de app is opgeschort. Achtergrond-audio is geen algemene achtergrond-executiegarantie; automatische pauze en hervatting met een vergrendeld scherm zijn daarom best-effort op iOS. Er wordt geen stille audio of andere keep-alive-truc gebruikt.
 
 `expo-audio` is geconfigureerd met `enableBackgroundPlayback: true` en gebruikt de bestaande speler voor lock-screen controls. De native loopmodule, Android-service/receiver en iOS Core Motion-code zijn onderdeel van de app-binary. Na wijzigingen daaraan is een nieuwe EAS development build nodig (en voor een lokale native build opnieuw prebuild/run); een Metro-herstart of reload is niet voldoende. Alleen JavaScript-wijzigingen kunnen via Metro worden geladen. Test Android en iOS afzonderlijk op echte toestellen: de simulator kan achtergrondgedrag en sensoren niet betrouwbaar valideren.
+| `src/db/local.ts` | wat de app bij het opstarten doet |
+| `src/db/stappen.ts` | lokale stapdagtotalen |
+| `src/db/additiveEvents.ts` | retry-veilige outbox voor stap- en luistertijdevents |
+| `src/state/database.ts` | backend-sync, playback-sync en punten/beloningen |
+| `src/app/kind/[id]/(tabs)/schatten.tsx` | beloningscatalogus en aankopen |
 
-**De opbouw veranderen** (een tabel of kolom erbij) doe je met een nieuwe migratie onderaan `src/db/migrations.ts`. Pas een migratie die al in git staat niet meer aan en verwijder er geen: een telefoon die hem al heeft uitgevoerd, doet dat niet opnieuw. Draaien twee mensen tegelijk een nieuwe migratie met hetzelfde nummer, verwijder dan de app (of in de browser de sitegegevens) en start opnieuw.
+**De opbouw veranderen** (een tabel of kolom erbij) doe je met een nieuwe migratie onderaan `src/db/migrations.ts`. Pas een migratie die al in git staat niet meer aan en verwijder er geen: een telefoon die hem al heeft uitgevoerd, doet dat niet opnieuw.
 
 **In de browser** draait SQLite als WebAssembly en bewaart het de database in de opslag van de browser. Die kan maar in één tabblad tegelijk open zijn; in een tweede tabblad meldt de app dat. Na het ophalen van deze wijziging start je Expo opnieuw met `npx expo start -c`, omdat `metro.config.js` is aangepast.
 
@@ -212,6 +237,9 @@ Eenmalig instellen:
 3. Pas de Supabase-migraties voor accountstatus, luisterposities en accountverwijdering toe voordat je de bijbehorende API-routes gebruikt. De backend gebruikt beveiligde RPC-functies; vanwege het legacy-databaseschema schrijft playback-sync intern `0` in de oude hoofdstukindexkolom.
 
 Voor state-sync gebruikt `POST /api/sync` de acties `ping`, `load`, `sync`, `sync-playback` en `delete-account`. Bij `sync` stuurt de app de gecachte remote snapshot als `base` mee; bij netwerkfouten wordt dezelfde `base` en `state` opnieuw verstuurd. Sync playback-posities met `childIds` en `positions` met `childId`, `audiobookId` (UUID), `positionSeconds` en `updatedAt`; de nieuwste tijdstempel wint per kind en audioboek. Audioboekverwijzingen in de accounttoestand gebruiken ook UUID's. Na een geslaagde accountverwijdering wist de app de lokale accountcache.
+De backend kan voor een audioboek een tijdelijke read-only SAS-link maken via `POST /api/audiobooks/:id/download-url`. De Azure-connection-string en service-role-key blijven uitsluitend op de server. Het pad naar een volledig audiobestand staat in `audiobooks.storage_path`; de container is standaard `luisterboeken` en mag niet openbaar zijn.
+
+Het downloaden zelf (`expo-file-system`, bijhouden in de SQLite-tabel `audiobestand`) en het afspelen van de bestanden (`expo-audio`) zijn nog niet gebouwd. Tot dan leest de voorleesstem de teksten voor. De oude Supabase Edge Function `audiobestand-sas-url` hoort bij het legacy-schema en wordt niet door de huidige frontend gebruikt.
 
 ## Locatie
 
