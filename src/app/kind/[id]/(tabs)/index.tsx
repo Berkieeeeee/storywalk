@@ -10,6 +10,7 @@ import { Glyph } from '@/components/Glyph';
 import { useReader } from '@/hooks/useReader';
 import { useAudiobookAccess } from '@/hooks/useAudiobookAccess';
 import { todayKey, useApp } from '@/state/AppState';
+import { getUnlockedAudiobookIds } from '@/state/audiobookUnlocks';
 import { useChildId } from '@/state/ChildId';
 import { colors } from '@/theme';
 
@@ -29,6 +30,8 @@ export default function Avonturenpad() {
     permissions.loading || permissions.error || audiobooksLoading
       ? []
       : audiobooks.filter((book) => !permissions.blockedIds.has(book.id));
+  const completedIds = new Set(Object.entries(child.progress).filter(([, progress]) => progress.done).map(([bookId]) => bookId));
+  const unlockedIds = getUnlockedAudiobookIds(audiobooks, permissions.blockedIds, completedIds);
   const mapHeight = books.length < 2 ? 570 : 170 + (books.length - 1) * SPOT_SPACING;
   const spots = books.map((_, i) => ({
     x: i % 2 === 0 ? 110 : 245,
@@ -38,7 +41,9 @@ export default function Avonturenpad() {
   const path = spots.map((spot, i) => `${i === 0 ? 'M' : 'L'}${spot.x} ${spot.y}`).join(' ');
   const today = child.days[todayKey()] ?? 0;
   const feet = Math.min(5, Math.floor((today / child.settings.dailyGoal) * 5));
-  const activeBook = books.find((book) => book.id === child.activeStoryId) ?? books[0];
+  const activeBook =
+    books.find((book) => book.id === child.activeStoryId && unlockedIds.has(book.id)) ??
+    books.find((book) => unlockedIds.has(book.id));
   const mapWidth = Math.min(mapBox.width, MAP_WIDTH);
   const scale = mapWidth / MAP_WIDTH;
   const viewportHeight = mapBox.height;
@@ -90,6 +95,7 @@ export default function Avonturenpad() {
               {books.map((book, i) => {
                 const spot = spots[i];
                 const size = spot.size * scale;
+                const unlocked = unlockedIds.has(book.id);
                 const selected = activeBook?.id === book.id;
                 const left = spot.x * scale - size / 2;
                 const top = spot.y * scale - size / 2;
@@ -99,13 +105,15 @@ export default function Avonturenpad() {
                   borderRadius: size / 2,
                   borderWidth: selected ? 6 : 5,
                   borderColor: selected ? colors.orange : colors.card,
+                  opacity: unlocked ? 1 : 0.4,
                 };
                 return (
                   <Pressable
                     key={book.id}
                     accessibilityRole="button"
-                    accessibilityLabel={`${book.title}${selected ? ', geselecteerd' : ''}`}
+                    accessibilityLabel={`${book.title}${unlocked ? '' : ', nog vergrendeld'}${selected ? ', geselecteerd' : ''}`}
                     onPress={() => choose(book.id)}
+                    disabled={!unlocked}
                     className="absolute"
                     style={{ left, top, width: size, height: size }}
                   >
@@ -122,7 +130,10 @@ export default function Avonturenpad() {
                         <Avatar avatar={child.avatar} size={52} border={colors.cream} />
                       </View>
                     )}
-                    <View className="absolute -right-0.5 -bottom-0.5 h-[42px] min-w-[42px] items-center justify-center rounded-full border-[3px] border-cream bg-card px-1.5">
+                    <View
+                      className="absolute -right-0.5 -bottom-0.5 h-[42px] min-w-[42px] items-center justify-center rounded-full border-[3px] border-cream bg-card px-1.5"
+                      style={{ opacity: unlocked ? 1 : 0.4 }}
+                    >
                       <Icon name="play" size={18} />
                     </View>
                   </Pressable>

@@ -126,6 +126,7 @@ type Ctx = {
   updateSettings: (id: string, patch: Partial<ChildSettings>) => void;
   addSteps: (id: string, steps: number) => void;
   addListened: (id: string, seconds: number) => void;
+  completeAudiobook: (childId: string, bookCode: string) => void;
   setPlaybackPosition: (childId: string, bookCode: string, positionSeconds: number) => void;
   setActiveAudiobook: (id: string, audiobookId: string) => void;
   /** Of dit de pincode is. Telt foute pogingen; tijdens de wachttijd is het antwoord altijd nee. */
@@ -447,6 +448,16 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       addSteps,
 
       addListened,
+
+      completeAudiobook: (childId, bookCode) =>
+        updateChild(childId, (child) => {
+          const progress = child.progress[bookCode] ?? { chapter: 0, bank: 0, done: false };
+          if (progress.done) return child;
+          return {
+            ...child,
+            progress: { ...child.progress, [bookCode]: { ...progress, done: true } },
+          };
+        }),
 
       setPlaybackPosition,
 

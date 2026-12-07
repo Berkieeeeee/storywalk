@@ -19,8 +19,10 @@ import {
 } from '@/db/stappen';
 import {
   leesVoortgang,
+  markeerVoortgangVerstuurd,
   neemServerVoortgangOver,
   schrijfVoortgang,
+  onverstuurdeVoortgang,
   wisVoortgang,
   zetOudeVoortgangOver,
 } from '@/db/voortgang';
@@ -56,8 +58,8 @@ const PLAYBACK_DELAY = 10000;
  * `remote` wat de database al heeft. Beide worden ook op het toestel bewaard (zie storage.ts),
  * zodat wijzigingen zonder internet niet verloren gaan.
  *
- * Additive totals live in SQLite and sync through a durable event outbox. The remote snapshot only
- * contains replaceable profile and settings fields.
+ * Additive totals live in SQLite and sync through a durable event outbox. Per-book completion is
+ * synchronized with the account snapshot.
  */
 export class Sync {
   state: State;
@@ -221,9 +223,17 @@ export class Sync {
     try {
       await this.writes;
       await queueLegacyAdditiveChanges(this.db);
+      const progressRows = await onverstuurdeVoortgang(this.db);
+      const localProgressRows = progressRows.filter((row) => row.boek.startsWith('local-'));
+      if (localProgressRows.length > 0) await markeerVoortgangVerstuurd(this.db, localProgressRows);
+      const remoteProgressRows = progressRows.filter((row) => !row.boek.startsWith('local-'));
 
       const previousRemote = this.remote;
       let server = await loadRemote(this.db);
+      for (const child of server.children) {
+        await neemServerVoortgangOver(this.db, child.id, child.progress, {});
+      }
+      await this.writes;
       server = await this.withLocal(server);
       this.state = await this.withLocal(this.state);
       const serverIds = new Set(server.children.map((child) => child.id));
@@ -267,8 +277,9 @@ export class Sync {
       }
 
       const next = this.state;
-      if (!sameReplaceableState(next, server)) {
+      if (remoteProgressRows.length > 0 || !sameReplaceableState(next, server)) {
         const merged = await pushChanges(this.db, server, next);
+        await markeerVoortgangVerstuurd(this.db, remoteProgressRows);
         this.remote = await this.withLocal(merged);
         if (this.state === next) {
           this.state = await this.withLocal(merged);

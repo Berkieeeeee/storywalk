@@ -53,6 +53,14 @@ function stateToApi(state: State, audiobookIds: Map<string, string>): AppStateDT
       avatar: child.avatar,
       settings: child.settings,
       activeStoryId: activeAudiobookForApi(child.activeStoryId, audiobookIds),
+      progress: Object.fromEntries(
+        Object.entries(child.progress)
+          .filter(([bookCode]) => !bookCode.startsWith('local-'))
+          .map(([bookCode, progress]) => [audiobookIds.get(bookCode) ?? bookCode, progress]),
+      ),
+      stickers: child.stickers
+        .filter((bookCode) => !bookCode.startsWith('local-'))
+        .map((bookCode) => audiobookIds.get(bookCode) ?? bookCode),
     })),
   };
 }
@@ -73,8 +81,10 @@ function stateFromApi(state: NonNullable<SyncResponseDTO['state']>, audiobookCod
       listened: child.listened ?? {},
       activeStoryId: child.activeStoryId ? fromId(child.activeStoryId) : '',
       seenUnlocks: [],
-      stickers: [],
-      progress: {},
+      stickers: (child.stickers ?? []).map(fromId),
+      progress: Object.fromEntries(
+        Object.entries(child.progress ?? {}).map(([bookCode, progress]) => [fromId(bookCode), progress]),
+      ),
     };
   });
   return { parentName: state.parentName, children };

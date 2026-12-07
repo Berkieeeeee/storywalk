@@ -10,7 +10,9 @@ import { Glyph } from '@/components/Glyph';
 import { Image } from '@/components/NativeWindImage';
 import { PillButton, ProgressBar, RoundButton, T } from '@/components/plank';
 import { clock } from '@/data/tijd';
-import { getAudiobookDownload, getPlaybackPosition, isAudiobookAllowed } from '@/db/audiobookStore';
+import { getAudiobookDownload, getBlockedAudiobookIds, getPlaybackPosition } from '@/db/audiobookStore';
+import { getUnlockedAudiobookIds } from '@/state/audiobookUnlocks';
+import { hasReachedAudiobookCompletionThreshold } from '@/state/audiobookCompletion';
 import { useWalkingDetection } from '@/hooks/useWalkingDetection';
 import { WalkingDetection, type WalkingState, type WalkingUpdate } from '@/platform/walking/WalkingDetection';
 import {
@@ -30,14 +32,20 @@ const bookshelfIcon = require('../../../../assets/icons/bookshelf-icon.png');
 
 export default function Luisterboek() {
   const { id, bookId } = useLocalSearchParams<{ id: string; bookId?: string }>();
-  const { accountId, addListened, addSteps, audiobooks, audiobooksLoading, getChild, setPlaybackPosition } = useApp();
+  const { accountId, addListened, addSteps, audiobooks, audiobooksLoading, completeAudiobook, getChild, setPlaybackPosition } = useApp();
   const focused = useIsFocused();
   const db = useSQLiteContext();
   const child = getChild(id);
   const childId = child?.id;
   const book = audiobooks.find((item) => item.id === (bookId || child?.activeStoryId));
   const bookCode = book?.id ?? '';
-  const [source, setSource] = useState<{ uri: string; expiresAt: string | null; title: string; durationSeconds: number } | null>(null);
+  const [source, setSource] = useState<{
+    bookCode: string;
+    uri: string;
+    expiresAt: string | null;
+    title: string;
+    durationSeconds: number;
+  } | null>(null);
   const [startAt, setStartAt] = useState(0);
   const [loading, setLoading] = useState(true);
   const [downloading, setDownloading] = useState(false);
@@ -53,6 +61,7 @@ export default function Luisterboek() {
   const listenedBuffer = useRef(0);
   const positionOverride = useRef<number | null>(null);
   const finishHandled = useRef(false);
+  const completionHandled = useRef(false);
   const observedPlaying = useRef(status.playing);
   const requestedPlaying = useRef(false);
   const walkingStateRef = useRef<WalkingState>('unknown');
@@ -169,10 +178,17 @@ export default function Luisterboek() {
     setSource(null);
     preparedUri.current = null;
     (async () => {
-      const allowed = await isAudiobookAllowed(db, child.id, bookCode);
+      const blockedIds = await getBlockedAudiobookIds(db, child.id);
       if (!active) return;
-      if (!allowed) {
+      if (blockedIds.has(bookCode)) {
         setError('Een ouder heeft dit luisterboek niet toegestaan.');
+        setLoading(false);
+        return;
+      }
+      const completedIds = new Set(Object.entries(child.progress).filter(([, progress]) => progress.done).map(([bookId]) => bookId));
+      const unlockedIds = getUnlockedAudiobookIds(audiobooks, blockedIds, completedIds);
+      if (!unlockedIds.has(bookCode)) {
+        setError('Luister eerst het vorige luisterboek helemaal uit om dit boek vrij te spelen.');
         setLoading(false);
         return;
       }
@@ -195,12 +211,14 @@ export default function Luisterboek() {
       const resolved = await resolveAudiobookSource(db, accountId, bookCode);
       if (!active) return;
       setSource({
+        bookCode,
         uri: resolved.uri,
         expiresAt: resolved.expiresAt,
         title: resolved.metadata?.title ?? book.title,
         durationSeconds: resolved.metadata?.durationSeconds ?? 0,
       });
       finishHandled.current = false;
+      completionHandled.current = false;
     })().catch((e: unknown) => {
       if (!active) return;
       console.warn('Audioboek voorbereiden mislukt:', e);
@@ -210,7 +228,7 @@ export default function Luisterboek() {
     return () => {
       active = false;
     };
-  }, [accountId, audiobooksLoading, book, bookCode, child?.id, db, id, reload]);
+  }, [accountId, audiobooks, audiobooksLoading, book, bookCode, child?.id, db, id, reload]);
 
   useEffect(() => {
     if (!source || !status.isLoaded || !focused || preparedUri.current === source.uri) return;
@@ -259,6 +277,32 @@ export default function Luisterboek() {
       setPlaybackPosition(childId, bookCode, second);
     }
   }, [addListened, bookCode, childId, setPlaybackPosition, status.currentTime, status.isLoaded, status.playing]);
+
+  useEffect(() => {
+    if (
+      !childId ||
+      !bookCode ||
+      !source ||
+      source.bookCode !== bookCode ||
+      !status.isLoaded ||
+      completionHandled.current ||
+      (!status.didJustFinish &&
+        !hasReachedAudiobookCompletionThreshold(status.currentTime, status.duration || source.durationSeconds))
+    ) {
+      return;
+    }
+    completionHandled.current = true;
+    completeAudiobook(childId, bookCode);
+  }, [
+    bookCode,
+    childId,
+    completeAudiobook,
+    source,
+    status.currentTime,
+    status.didJustFinish,
+    status.duration,
+    status.isLoaded,
+  ]);
 
   useEffect(() => {
     if (!status.didJustFinish || !childId || !bookCode) return;

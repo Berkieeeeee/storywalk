@@ -349,7 +349,11 @@ begin
 
     for v_item in select key, value from jsonb_each(coalesce(v_child -> 'progress', '{}'::jsonb))
     loop
-      select a.id into v_audiobook_id from public.audiobooks a where a.code = v_item.key;
+      select a.id into v_audiobook_id
+      from public.audiobooks a
+      where a.code = v_item.key or a.id::text = v_item.key
+      order by (a.id::text = v_item.key) desc
+      limit 1;
       if v_audiobook_id is null then
         continue;
       end if;

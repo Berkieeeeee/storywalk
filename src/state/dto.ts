@@ -92,7 +92,7 @@ export type DownloadedAudiobookDTO = {
   download_status: 'downloading' | 'completed' | 'failed';
 };
 
-/** Replaceable profile/settings snapshot used by the authenticated sync endpoint. */
+/** Account profile, settings, and per-child audiobook completion sent through the authenticated sync endpoint. */
 export type AppStateDTO = {
   parentName: string | null;
   children: Array<{
@@ -110,6 +110,8 @@ export type AppStateDTO = {
     totalSteps?: number;
     days?: Record<string, number>;
     listened?: Record<string, number>;
+    progress?: Record<string, { chapter: number; bank: number; done: boolean }>;
+    stickers?: string[];
   }>;
 };
 
