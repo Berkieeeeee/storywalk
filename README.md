@@ -64,56 +64,30 @@ De derde groep wordt niet met de hand bijgehouden: elk scherm dat niet in de eer
 
 ## Database
 
-De app gebruikt [Supabase](https://supabase.com). Eenmalig instellen:
+De productieomgeving gebruikt het UUID-schema met `parents`, `children`, `child_step_days`, `child_audiobook_goals`, `child_audiobook_unlocks`, `child_listening_days`, `rewards` en `child_rewards`. De frontend meldt zich aan bij Supabase Auth, maar haalt accountgegevens en beloningen via de NestJS-backend op. De service-role-key blijft uitsluitend op de server.
 
-1. Zet in `.env` de project-URL en de **publishable key** (Supabase → Project Settings → API Keys). Gebruik nooit de secret key in de app. `.env` staat niet in git; deel de waarden zelf met je team.
-2. Open in Supabase de SQL Editor, plak `supabase/migrations/20261113120000_koppeling_app.sql` en klik Run. Het script houdt de bestaande tabellen en gegevens, voegt toe wat ontbreekt en zet de beveiliging (Row Level Security) aan (zie Beveiliging). Wie zich al had geregistreerd, krijgt alsnog een ouderaccount.
-3. Voer daarna ook `supabase/migrations/20261203120000_punten_en_beloningen.sql` uit. Dit verbindt nieuw aangemaakte StoryWalk-kindprofielen met `children`, voegt de puntentransacties en de veilige aankoopfunctie toe en maakt `rewards.points_cost` verplicht. Oude profielen in `account` en bestaande UUID-profielen in `children` worden niet automatisch op naam gekoppeld. Koppel bestaande profielen eenmalig met hun echte ID’s voordat ze punten kunnen verdienen of beloningen kunnen kopen.
-4. Start Expo opnieuw (`npx expo start -c`), zodat de waarden uit `.env` worden ingelezen.
+**Belangrijk:** `20261113120000_koppeling_app.sql` en `20261203120000_punten_en_beloningen.sql` zijn legacy-migraties voor het oude `account`-schema. Voer die niet uit op de huidige database. De eerdere fout `relation "public.account" does not exist` komt doordat die migratie niet bij het live schema hoort. Gebruik alleen de nieuwe UUID-migratie nadat die eerst in een testproject is gecontroleerd:
 
-| Tabel | Wat erin staat |
-| --- | --- |
-| `account` | ouders en kinderen (`rol` is `ouder` of `kind`). Een ouder hoort via `auth_id` bij een Supabase-gebruiker, een kind heeft geen login |
-| `ouderlijk_toezicht` | welke ouder bij welk kind hoort, met het dagdoel en de soorten opdrachten |
-| `stappen` | stapjes per kind per dag |
-| `luistertijd` | seconden voorgelezen per kind per dag |
-| `audioboek` | welke verhalen er zijn; `code` is de code uit `src/db/audioboeken.ts`. De verhalen zelf staan in de database op de telefoon (zie Audioboeken) |
-| `ontgrendeling` | verhalen waarvoor het kind 'Hoera, een nieuw verhaal!' heeft gezien |
-| `voortgang` | per kind en verhaal het hoofdstuk, de gespaarde stapjes en wanneer de sticker is verdiend |
-| `parents` | UUID-profiel van de ouder; `auth_user_id` koppelt dit aan het bestaande ouderaccount |
-| `children` | UUID-profiel voor beloningen; `storywalk_account_id` koppelt dit aan `account.account_id` |
-| `rewards` | catalogus van beloningen en de prijs in punten |
-| `child_rewards` | beloningen die een kind met punten heeft ontgrendeld |
-| `child_point_transactions` | punten die zijn verdiend met een dagdoel of uitgegeven aan een beloning |
+1. Configureer in de app `.env` met `EXPO_PUBLIC_SUPABASE_URL`, `EXPO_PUBLIC_SUPABASE_KEY` (publishable key) en `EXPO_PUBLIC_STORYWALK_API_URL` (basis-URL van de gedeployde backend).
+2. Controleer en voer `supabase/migrations/20261204150000_punten_en_beloningen_uuid.sql` uit in een testdatabase. De migratie gebruikt `rewards.reward_cost`, vult lege prijzen met `0`, voegt de transactietabel en dagelijkse puntentoekenning toe, en maakt de aankoopfunctie voor de server.
+3. Controleer daarna `audiobooks.story_code`. De migratie koppelt de huidige lokale verhaalcodes aan de unieke titels `Pip en het grote bos`, `Het maanbos` en `De kleine rivier`. Als een titel afwijkt, koppel de betreffende rij handmatig met de juiste code (`grote-bos`, `maanbos` of `kleine-rivier`) voordat de app wordt getest.
+4. Deploy de backend uit `storywalk-backend` en configureer daar `SUPABASE_URL` en `SUPABASE_SERVICE_ROLE_KEY`. Zet de service-role-key nooit in Expo of `.env` van de frontend.
+5. Test registratie/inloggen, kind toevoegen/verwijderen, offline stappen synchroniseren, verhaalvoortgang en beloningaankopen in de testomgeving. Voer pas na die controle de migratie uit op productie.
+6. Start Expo opnieuw (`npx expo start -c`) zodat de nieuwe API-URL wordt ingelezen.
 
-**Bestaande kindprofielen koppelen.** De app gebruikte al `account.account_id` (integer), terwijl `child_rewards.child_id` naar `children.id` (UUID) verwijst. De nieuwe migratie voegt daarom `children.storywalk_account_id` en `parents.auth_user_id` toe. Nieuwe profielen worden meteen gekoppeld. Voor profielen die al in beide modellen bestaan, controleer je de rijen en koppel je ze eenmalig met hun ID’s:
+Punten worden server-side toegekend: 5 punten wanneer de opgeslagen stapjes op de datum van een kind het door de ouder ingestelde dagdoel bereiken, maximaal één keer per kind per datum. Aankopen controleren eigenaarschap en saldo en boeken de uitgave plus ontgrendeling atomisch. Prijzen staan in `rewards.reward_cost`; een lege prijs wordt door de migratie `0` (gratis).
 
-```sql
-select account_id, naam, auth_id from public.account where rol = 'ouder' order by naam;
-select ouder_id, kind_id from public.ouderlijk_toezicht order by ouder_id, kind_id;
-select id, name, auth_user_id from public.parents order by name;
-select id, parent_id, name, avatar, storywalk_account_id from public.children order by name;
+**Synchronisatie en offline gebruik.** Profiel- en voortgangswijzigingen gaan via `POST /api/sync`. Kinderen toevoegen/verwijderen en lopen/luisteren kunnen offline; de wijzigingen worden lokaal bewaard en later gesynchroniseerd. Stap- en luistertijdevents worden in SQLite in een outbox opgeslagen met een stabiele UUID; pas na bevestiging door de backend worden ze lokaal als verwerkt gemarkeerd. Hierdoor kan de app na een netwerkfout veilig opnieuw proberen zonder stappen dubbel te tellen. Beloningen kopen en aanmelden vereisen internet. De backend gebruikt de bestaande `sync_storywalk_*` RPC's met service-role-rechten.
 
--- Voer alleen uit nadat je de overeenkomende ouder- en kindrijen zelf hebt gecontroleerd.
-update public.parents set auth_user_id = '<auth_id van de ouder>' where id = '<parents.id>';
-update public.children set storywalk_account_id = <account_id van het kind> where id = '<children.id>';
-```
+`audiobooks.story_code` koppelt de UUID’s van de backendcatalogus aan de verhaalcodes uit `src/db/audioboeken.ts`. De verhaalinhoud blijft lokaal in SQLite; alleen voortgang, ontgrendelingen en metadata worden gesynchroniseerd.
 
-Laat de koppeling leeg als je niet zeker weet welke profielen bij elkaar horen. Een niet-gekoppeld profiel kan de beloningen niet gebruiken, de app raadt geen koppeling op basis van alleen een naam.
-
-De migratie zet bestaande `rewards.points_cost`-waarden op `0` als die nog leeg zijn. Zulke beloningen zijn gratis totdat in Supabase per beloning een prijs invult is. Het dagdoel levert 5 punten op, maximaal één keer per kind per lokale kalenderdag.
-
-Een ouder ziet en wijzigt alleen het eigen account en de gegevens van de eigen kinderen; zonder login is alleen de lijst met audioboeken te zien. Een ouderaccount wordt bij het registreren door de database zelf aangemaakt. Kinderen toevoegen en verwijderen, en een account verwijderen, gaat via de functies `voeg_kind_toe`, `verwijder_kind` en `verwijder_mijn_account`.
-
-**Hoe de app synchroniseert** (`src/state/sync.ts` en `src/state/database.ts`): de app werkt met een kopie op het toestel, zodat lopen en luisteren ook zonder internet doorgaan. Wijzigingen worden een paar seconden verzameld en dan verstuurd; lukt dat niet, dan probeert de app het na een halve minuut opnieuw, en ook als de app naar de achtergrond gaat. Terug op de voorgrond haalt de app de nieuwste gegevens op. Voor een kind toevoegen of verwijderen en voor inloggen is wel internet nodig. Lopen met hetzelfde kind op twee telefoons tegelijk telt niet op: de telefoon die als laatste verstuurt, bepaalt het aantal stapjes van die dag.
-
-**De stapjes** gaan via de database op de telefoon: de stappenteller schrijft ze in de SQLite-tabel `stappen` (`src/db/stappen.ts`), en van daaruit gaan ze naar de tabel `stappen` in Supabase. Per dag onthoudt de telefoon hoeveel stapjes er al in Supabase staan, dus alleen wat nog ontbreekt wordt verstuurd. Stapjes van een ander toestel komen bij het ophalen in dezelfde tabel. De rest (voortgang, instellingen, luistertijd) staat als kopie in AsyncStorage (`src/state/storage.ts`).
+Zie [de realisatie en uitvoervolgorde](./docs/realisatie-punten-en-beloningen.md) voor de technische onderdelen en teststappen.
 
 ## TestFlight
 
 StoryWalk wordt alleen via TestFlight uitgebracht, voor iPhone. De browser en Expo Go zijn alleen om te ontwikkelen.
 
-Bouw je de app met EAS Build, dan gaat `.env` niet mee, omdat dat bestand niet in git staat. De app start dan niet. Zet daarom `EXPO_PUBLIC_SUPABASE_URL` en `EXPO_PUBLIC_SUPABASE_KEY` op expo.dev bij het project onder Environment variables:
+Bouw je de app met EAS Build, dan gaat `.env` niet mee, omdat dat bestand niet in git staat. Zet daarom `EXPO_PUBLIC_SUPABASE_URL`, `EXPO_PUBLIC_SUPABASE_KEY` en `EXPO_PUBLIC_STORYWALK_API_URL` op expo.dev bij het project onder Environment variables:
 - environment `production`;
 - zichtbaarheid Plain text of Sensitive, niet Secret: een geheime variabele kan niet in de app terechtkomen.
 
@@ -206,7 +180,7 @@ De audioboeken staan in een SQLite-database op de telefoon (`expo-sqlite`), niet
 | `src/db/audioboeken.ts` | de boeken en hun hoofdstukken, als SQL. Hier pas je de inhoud aan |
 | `src/db/migrations.ts` | de opbouw van de database (tabellen) |
 | `src/db/local.ts` | wat de app bij het opstarten doet |
-| `src/db/stappen.ts` | de stapjes per kind per dag, voordat ze naar Supabase gaan (zie Database) |
+| `src/db/stappen.ts` | de stapjes per kind per dag en de retry-veilige outbox voordat ze naar de backend gaan (zie Database) |
 | `src/db/audiobestanden.ts` | welke audiobestanden gedownload zijn, en de luisterpositie (wordt nog niet gebruikt) |
 
 **Een boek toevoegen of een tekst aanpassen** doe je in `src/db/audioboeken.ts`. Elk hoofdstuk heeft:
@@ -214,7 +188,7 @@ De audioboeken staan in een SQLite-database op de telefoon (`expo-sqlite`), niet
 - een tekst die wordt voorgelezen;
 - eventueel een opdracht (`balans` of `snel`).
 
-Bij het opstarten ziet de app dat de lijst is veranderd en vervangt hij de oude in de database; een migratie is niet nodig. Zet een nieuw boek ook in de tabel `audioboek` in Supabase, met dezelfde `code`. Daar staat alleen de code en de titel, maar zonder die rij wordt de voortgang van het boek niet bewaard (de app meldt dat in de console).
+Bij het opstarten ziet de app dat de lijst is veranderd en vervangt hij de oude in de database; een migratie is niet nodig. Zet voor een nieuw boek ook `audiobooks.story_code` in Supabase op dezelfde code. Zonder die koppeling kan de backend de lokale verhaalvoortgang niet aan de catalogus koppelen.
 
 Klopt er iets niet in de lijst, dan meldt de app dat bij het opstarten. Voorbeelden:
 - een omslag die niet in `src/data/images.ts` staat;
@@ -231,23 +205,9 @@ De speelduur in de speler is nu een schatting op basis van het aantal woorden, o
 
 ## Audiobestanden in Azure
 
-De audiobestanden van de luisterboeken komen in Azure Blob Storage. De app krijgt nooit de sleutel van Azure, want alles in de app is uit te lezen. In plaats daarvan vraagt de app aan Supabase een tijdelijke link naar één bestand (een SAS-URL), en downloadt het bestand daarmee rechtstreeks uit Azure.
+De backend kan voor een audioboek een tijdelijke read-only SAS-link maken via `POST /api/audiobooks/:id/download-url`. De Azure-connection-string en service-role-key blijven uitsluitend op de server. Het pad naar een volledig audiobestand staat in `audiobooks.storage_path`; de container is standaard `luisterboeken` en mag niet openbaar zijn.
 
-```
-app ──download request──▶ Supabase (Edge Function audiobestand-sas-url) ──▶ SAS-URL, 15 minuten geldig
-app ◀──────────────────── Azure Blob Storage (container luisterboeken)  ──▶ bestand op de telefoon (SQLite houdt bij welke)
-```
-
-**Indeling in Azure.** Eén container, standaard `luisterboeken`, zonder openbare toegang. Per hoofdstuk één bestand: `<code van het boek>/<nummer van het hoofdstuk>.mp3`, dus `grote-bos/0.mp3`, `grote-bos/1.mp3`, ... De code en de nummers zijn die uit `src/db/audioboeken.ts`.
-
-**De Edge Function** (`supabase/functions/audiobestand-sas-url/`) controleert of er een ouder is ingelogd en of het boek in de tabel `audioboek` staat. Daarna geeft hij een link terug die 15 minuten alleen lezen toestaat. In de app vraag je zo'n link met `audiobestandUrl(boek, nummer)` uit `src/state/database.ts`. Sla de link niet op, maar vraag vlak voor elke download een nieuwe.
-
-Eenmalig instellen:
-1. Maak in Azure een opslagaccount met de container `luisterboeken` (access level Private). Kopieer onder Security + networking → Access keys de naam van het account en een key.
-2. Zet die in Supabase als secrets van de Edge Functions: `AZURE_STORAGE_ACCOUNT`, `AZURE_STORAGE_KEY`, en `AZURE_STORAGE_CONTAINER` als de container anders heet. Dat kan in het dashboard (Edge Functions → Secrets), of met `npx supabase secrets set AZURE_STORAGE_ACCOUNT=... AZURE_STORAGE_KEY=...`.
-3. Deploy de functie: `npx supabase functions deploy audiobestand-sas-url --no-verify-jwt --project-ref <project-id>`. `--no-verify-jwt` is nodig omdat de functie de login zelf controleert; zo werkt hij ook met de nieuwe API keys. In het dashboard kan het ook: zet daar beide bestanden neer en zet 'Verify JWT' uit.
-
-Het downloaden zelf (`expo-file-system`, bijhouden in de SQLite-tabel `audiobestand`) en het afspelen van de bestanden (`expo-audio`) zijn nog niet gebouwd. Tot dan leest de voorleesstem de teksten voor.
+Het downloaden zelf (`expo-file-system`, bijhouden in de SQLite-tabel `audiobestand`) en het afspelen van de bestanden (`expo-audio`) zijn nog niet gebouwd. Tot dan leest de voorleesstem de teksten voor. De oude Supabase Edge Function `audiobestand-sas-url` hoort bij het legacy-schema en wordt niet door de huidige frontend gebruikt.
 
 ## Locatie
 

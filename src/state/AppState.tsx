@@ -5,7 +5,7 @@ import { AppState as RNAppState } from 'react-native';
 import type { AvatarKey } from '@/data/images';
 import { stories, Story } from '@/data/stories';
 import { Account, AccountError, checkPassword, createAccount, currentAccount, OFFLINE, onSignedOut, removeAccount, signIn, signOut } from './accounts';
-import { createChild, deleteChild, purchaseReward } from './database';
+import { createChild, purchaseReward } from './database';
 import { clearCache, deletePin, getPin, loadCache, loadPinLock, NO_PIN_LOCK, PinLock, savePinLock, setPin } from './storage';
 import { Sync } from './sync';
 
@@ -144,7 +144,7 @@ type Ctx = {
   checkPassword: (password: string) => Promise<boolean>;
   /** Verwijdert het account uit de database. Log daarna uit met logout. */
   deleteAccount: () => Promise<void>;
-  /** Maakt het kind aan in de database; daarvoor is internet nodig. */
+  /** Maakt lokaal een kindprofiel aan; de backend synchroniseert dit zodra er verbinding is. */
   addChild: (name: string, avatar: AvatarKey) => Promise<void>;
   /** Verwijdert het kind uit de database; daarvoor is internet nodig. */
   removeChild: (id: string) => Promise<void>;
@@ -335,20 +335,9 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     });
   }, []);
 
-  useEffect(() => {
-    const date = todayKey();
-    for (const child of state.children) {
-      if (child.rewardChildId && (child.days[date] ?? 0) >= child.settings.dailyGoal) {
-        updateChild(child.id, (current) => addDailyGoalPoints(current, date));
-      }
-    }
-  }, [state.children, updateChild]);
-
   const addChild = useCallback(async (name: string, avatar: AvatarKey) => {
     const created = await createChild(name, avatar);
     const child = { ...makeChild(created.id, name, avatar), rewardChildId: created.rewardChildId };
-    // Het kindprofiel en de UUID-koppeling zijn al door voeg_kind_toe aangemaakt.
-    sync.current?.addedChild({ ...child, activeStoryId: '', seenUnlocks: [] });
     setState((s) => ({ ...s, children: [...s.children, child] }));
   }, []);
 
@@ -417,7 +406,6 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       addChild,
 
       removeChild: async (id) => {
-        await deleteChild(id);
         sync.current?.removedChild(id);
         setState((s) => ({ ...s, children: s.children.filter((c) => c.id !== id) }));
       },
@@ -425,12 +413,12 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       updateProfile: (id, patch) => updateChild(id, (c) => ({ ...c, ...patch })),
 
       updateSettings: (id, patch) =>
-        updateChild(id, (c) => addDailyGoalPoints({ ...c, settings: { ...c.settings, ...patch } }, todayKey())),
+        updateChild(id, (c) => ({ ...c, settings: { ...c.settings, ...patch } })),
 
       addSteps: (id, steps) => {
         if (steps <= 0) return;
         const key = todayKey();
-        // De stapjes gaan naar de database op de telefoon en van daaruit naar Supabase (zie sync.ts).
+        // De stapjes gaan naar de lokale outbox en van daaruit naar de backend (zie sync.ts).
         sync.current?.addSteps(id, key, steps);
         updateChild(id, (c) => {
           const p = progressFor(c, c.activeStoryId);
@@ -449,7 +437,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         if (!child?.rewardChildId || !reward || child.unlockedRewards.includes(rewardId)) return false;
 
         if (sync.current && !(await sync.current.flush())) throw new AccountError(OFFLINE);
-        const result = await purchaseReward(child.rewardChildId, reward.id);
+        const result = await purchaseReward(child.id, reward.id);
         if (!result.purchased && !result.alreadyUnlocked) return false;
         const transactionId = `reward:${child.rewardChildId}:${reward.id}`;
         updateChild(id, (c) => {
@@ -471,8 +459,9 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
 
       addListened: (id, seconds) => {
         if (seconds <= 0) return;
+        const key = todayKey();
+        sync.current?.addListeningSeconds(id, key, seconds);
         updateChild(id, (c) => {
-          const key = todayKey();
           return { ...c, listened: { ...c.listened, [key]: (c.listened[key] ?? 0) + seconds } };
         });
       },

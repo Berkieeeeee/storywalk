@@ -1,9 +1,10 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { AuthError, isAuthApiError, isAuthRetryableFetchError, User } from '@supabase/supabase-js';
+import { backendRequest, BackendApiError } from './backend';
 import { supabase } from './supabase';
 
-// Ouderaccounts lopen via Supabase Auth: e-mailadres en wachtwoord. Bij het registreren maakt de
-// database zelf een rij in `account` met rol 'ouder' (zie supabase/migrations).
+// Ouderaccounts lopen via Supabase Auth: e-mailadres en wachtwoord. Appgegevens lopen via de
+// StoryWalk-backend; de frontend gebruikt Supabase hier alleen voor authenticatie.
 
 /** `id` is de id van de Supabase-gebruiker. */
 export type Account = { id: string; email: string; parentName: string };
@@ -129,9 +130,14 @@ export async function signOut() {
 
 /** Verwijdert de ouder, de kinderen die alleen bij deze ouder horen en de login. Log daarna uit met signOut. */
 export async function removeAccount() {
-  const { error } = await supabase.rpc('verwijder_mijn_account');
-  if (error) {
-    console.warn(`[account] ${error.message}`);
-    throw new AccountError(/fetch|network|timeout/i.test(error.message) ? OFFLINE : 'Het account kon niet worden verwijderd. Probeer het opnieuw.');
+  try {
+    await backendRequest('/api/sync', { method: 'POST', body: { action: 'delete-account' } });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Onbekende fout.';
+    console.warn(`[account] ${message}`);
+    if (error instanceof BackendApiError && /fetch|network|timeout|netwerk/i.test(error.message)) {
+      throw new AccountError(OFFLINE);
+    }
+    throw new AccountError('Het account kon niet worden verwijderd. Probeer het opnieuw.');
   }
 }

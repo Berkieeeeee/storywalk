@@ -8,8 +8,8 @@
 // - `stappen` bij een hoofdstuk: hoeveel stapjes het kind eerst moet zetten. Bij het eerste hoofdstuk 0.
 // - `opdracht` is 'balans' of 'snel', met een titel en uitleg. Geen opdracht: alle drie NULL.
 // - Een ' in een tekst schrijf je als '' (twee keer).
-// - Zet een nieuw boek ook in de tabel audioboek in Supabase, met dezelfde code. Anders wordt de
-//   voortgang van dat boek niet bewaard.
+// - Zet voor een nieuw boek ook `audiobooks.story_code` op dezelfde code in Supabase. Anders kan
+//   de backend de lokale verhaalvoortgang niet aan de catalogus koppelen.
 export const AUDIOBOEKEN = `
 INSERT INTO audioboek (code, titel, omslag, sticker, open_bij_stappen, volgorde) VALUES
   ('grote-bos', 'Pip en het grote bos', 'bospad', 'pip', 0, 1),

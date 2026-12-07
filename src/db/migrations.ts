@@ -10,7 +10,7 @@ export const MIGRATIONS: string[] = [
   // 1. Audioboeken met hun hoofdstukken.
   `
   CREATE TABLE audioboek (
-    code TEXT PRIMARY KEY NOT NULL,                -- dezelfde code als in de tabel audioboek in Supabase
+    code TEXT PRIMARY KEY NOT NULL,                -- dezelfde code als audiobooks.story_code via de backend
     titel TEXT NOT NULL,
     omslag TEXT NOT NULL,                          -- sleutel uit src/data/images.ts
     sticker TEXT NOT NULL,                         -- sleutel uit src/data/images.ts
@@ -67,15 +67,38 @@ export const MIGRATIONS: string[] = [
   );
   `,
 
-  // 3. Stapjes per kind per dag, zoals de stappenteller ze telt. Van hieruit gaan ze naar de tabel
-  // stappen in Supabase (zie stappen.ts en src/state/sync.ts).
+  // 3. Stapjes per kind per dag, zoals de stappenteller ze telt. Deltas gaan naar de backend-outbox
+  // (zie stappen.ts en src/state/sync.ts).
   `
   CREATE TABLE stappen (
-    kind_id TEXT NOT NULL,                         -- id van het kind: account_id in Supabase, als tekst
+    kind_id TEXT NOT NULL,                         -- UUID van het kind, of een legacy numeriek id als tekst
     datum TEXT NOT NULL,                           -- YYYY-MM-DD, de datum op de telefoon
     aantal INTEGER NOT NULL DEFAULT 0 CHECK (aantal >= 0),
-    verstuurd INTEGER NOT NULL DEFAULT 0 CHECK (verstuurd >= 0), -- het aantal dat al in Supabase staat
+    verstuurd INTEGER NOT NULL DEFAULT 0 CHECK (verstuurd >= 0), -- bevestigd aantal in de backend
     PRIMARY KEY (kind_id, datum)
   );
+  `,
+
+  // 4. Retry-veilige stap- en luistertijd-events voor de backend-sync.
+  `
+  CREATE TABLE additive_outbox (
+    event_id TEXT PRIMARY KEY NOT NULL,
+    kind_id TEXT NOT NULL,
+    datum TEXT NOT NULL,
+    delta INTEGER NOT NULL CHECK (delta > 0),
+    metric TEXT NOT NULL CHECK (metric IN ('steps', 'listeningSeconds'))
+  );
+
+  INSERT INTO additive_outbox (event_id, kind_id, datum, delta, metric)
+  SELECT
+    lower(hex(randomblob(4))) || '-' || lower(hex(randomblob(2))) || '-' ||
+    lower(hex(randomblob(2))) || '-' || lower(hex(randomblob(2))) || '-' ||
+    lower(hex(randomblob(6))),
+    kind_id,
+    datum,
+    aantal - verstuurd,
+    'steps'
+  FROM stappen
+  WHERE aantal > verstuurd;
   `,
 ];

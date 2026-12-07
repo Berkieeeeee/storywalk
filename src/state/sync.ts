@@ -1,15 +1,16 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 import {
+  additiveOutbox,
   leesStappen,
-  markeerVerstuurd,
+  markAdditiveEventsSynced,
   neemServerStappenOver,
-  onverstuurdeStappen,
+  queueListeningSeconds,
   telStappen,
   wisStappen,
   zetOudeStappenOver,
 } from '@/db/stappen';
-import type { Child, State } from './AppState';
-import { loadRemote, pushChanges, pushSteps } from './database';
+import type { State } from './AppState';
+import { loadRemote, pushAdditiveEvents, pushChanges } from './database';
 import { Cache, saveCache } from './storage';
 
 // Wijzigingen worden een paar seconden verzameld en dan in één keer verstuurd. Zo gaat niet
@@ -24,7 +25,7 @@ const RETRY = 30000;
  * zodat wijzigingen zonder internet niet verloren gaan.
  *
  * De stapjes staan apart, in de database op de telefoon (SQLite, src/db/stappen.ts): de
- * stappenteller schrijft daarin en van daaruit gaan ze naar Supabase. `days` en `totalSteps` in
+ * stappenteller schrijft daarin en van daaruit gaan ze naar de backend. `days` en `totalSteps` in
  * `state` zijn een kopie daarvan voor de schermen; in de kopie in AsyncStorage staan ze niet.
  */
 export class Sync {
@@ -72,16 +73,13 @@ export class Sync {
     this.write(() => telStappen(this.db, kindId, datum, aantal));
   }
 
-  /** Een kind dat net in de database is aangemaakt. `asStored` is hoe het daar nu staat. */
-  addedChild(asStored: Child) {
-    this.remote = { ...this.remote, children: [...this.remote.children, asStored] };
-    this.save();
+  addListeningSeconds(kindId: string, datum: string, seconds: number) {
+    if (this.stopped) return;
+    this.write(() => queueListeningSeconds(this.db, kindId, datum, seconds));
   }
 
   /** Een kind dat net uit de database is verwijderd. */
   removedChild(id: string) {
-    this.remote = { ...this.remote, children: this.remote.children.filter((c) => c.id !== id) };
-    this.save();
     this.write(() => wisStappen(this.db, [id]));
   }
 
@@ -109,7 +107,7 @@ export class Sync {
   async refresh(): Promise<State | null> {
     if (!(await this.flush())) return null;
     const before = this.state;
-    const server = await loadRemote(this.accountId);
+    const server = await loadRemote(this.accountId, this.state.parentName);
     if (this.stopped || this.state !== before) return null;
     // De stapjes van de server in de database op de telefoon zetten, en de schermen die laten zien.
     await this.writes;
@@ -143,7 +141,8 @@ export class Sync {
     try {
       if (next !== this.remote) await pushChanges(this.remote, next);
       await this.pushSteps(next);
-    } catch {
+    } catch (error) {
+      console.warn('[sync]', error);
       this.schedule(RETRY);
       return false;
     }
@@ -155,15 +154,17 @@ export class Sync {
     return true;
   }
 
-  /** Stuurt de stapjes uit de database op de telefoon die nog niet in Supabase staan. */
+  /** Stuurt stap- en luistertijdevents uit de lokale outbox naar de backend. */
   private async pushSteps(state: State) {
     await this.writes;
-    // Alleen van kinderen van deze ouder; van een verwijderd kind weigert Supabase ze.
+    // Alleen events van kinderen die nog bij dit account horen.
     const ids = new Set(state.children.map((c) => c.id));
-    const rows = (await onverstuurdeStappen(this.db)).filter((r) => ids.has(r.kind_id));
-    if (rows.length === 0) return;
-    await pushSteps(rows);
-    await markeerVerstuurd(this.db, rows);
+    const rows = (await additiveOutbox(this.db)).filter((r) => ids.has(r.kind_id));
+    for (let from = 0; from < rows.length; from += 500) {
+      const batch = rows.slice(from, from + 500);
+      const accepted = await pushAdditiveEvents(batch);
+      await markAdditiveEventsSynced(this.db, accepted);
+    }
   }
 
   /** `state` met de stapjes uit de database op de telefoon. */
@@ -179,7 +180,13 @@ export class Sync {
   }
 
   private write(task: () => Promise<void>) {
-    this.writes = this.writes.then(task).catch((e: unknown) => console.warn('[stappen]', e));
+    this.writes = this.writes
+      .catch(() => undefined)
+      .then(task)
+      .catch((error: unknown) => {
+        console.warn('[sync-opslag]', error);
+        throw error;
+      });
   }
 
   private save() {

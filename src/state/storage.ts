@@ -23,7 +23,7 @@ function upgradeState(state: State): State {
       const old = child as Child & { coins?: number; ownedTreasures?: string[] };
       return {
         ...old,
-        rewardChildId: old.rewardChildId ?? null,
+        rewardChildId: old.rewardChildId ?? old.id,
         points: old.points ?? 0,
         pointTransactions: old.pointTransactions ?? [],
         unlockedRewards: old.unlockedRewards ?? old.ownedTreasures ?? [],
