@@ -2,7 +2,9 @@ import React from 'react';
 import { ScrollView, Text, View } from 'react-native';
 import { AudiobookCover } from '@/components/AudiobookCover';
 import { Icon } from '@/components/Icon';
+import { Image } from '@/components/NativeWindImage';
 import { Card, CircleButton, Footprints, Screen, Txt } from '@/components/ui';
+import { images } from '@/data/images';
 import { useAudiobookAccess } from '@/hooks/useAudiobookAccess';
 import { useReader } from '@/hooks/useReader';
 import { getUnlockedAudiobookIds } from '@/state/audiobookUnlocks';
@@ -10,9 +12,11 @@ import { todayKey, useApp } from '@/state/AppState';
 import { useChildId } from '@/state/ChildId';
 import { colors } from '@/theme';
 
+const isImageAssetKey = (key: string): key is keyof typeof images => key in images;
+
 export default function Stickerboek() {
   const childId = useChildId();
-  const { getChild, audiobooks, audiobooksLoading, audiobooksError } = useApp();
+  const { getChild, audiobooks, audiobooksLoading, audiobooksError, state } = useApp();
   const { read } = useReader();
   const child = getChild(childId);
   const permissions = useAudiobookAccess(child?.id);
@@ -26,7 +30,10 @@ export default function Stickerboek() {
   );
   const earnedIds = new Set([...completedIds, ...child.stickers]);
   const unlockedIds = getUnlockedAudiobookIds(audiobooks, permissions.blockedIds, earnedIds);
-  const earnedCount = audiobooks.filter((book) => earnedIds.has(book.id)).length;
+  const rewardStickers = state.rewards.filter(
+    (reward) => reward.rewardType === 'sticker' && child.unlockedRewards.includes(reward.id),
+  );
+  const earnedCount = audiobooks.filter((book) => earnedIds.has(book.id)).length + rewardStickers.length;
   const active = audiobooks.find((book) => book.id === child.activeStoryId && unlockedIds.has(book.id) && !earnedIds.has(book.id));
   const next =
     permissions.loading || permissions.error
@@ -117,7 +124,7 @@ export default function Stickerboek() {
         </View>
 
         <Txt variant="h3">Stickerboek</Txt>
-        {audiobooks.length === 0 ? (
+        {audiobooks.length === 0 && rewardStickers.length === 0 ? (
           <Txt variant="small">Je stickers verschijnen hier zodra er luisterboeken klaarstaan.</Txt>
         ) : (
           <View className="flex-row flex-wrap justify-between gap-y-3.5">
@@ -163,6 +170,32 @@ export default function Stickerboek() {
                     </View>
                   </View>
                   <Text className="text-center font-nunito-semi text-[13px] leading-[18px] text-ink">{book.title}</Text>
+                </View>
+              );
+            })}
+            {rewardStickers.map((reward) => {
+              const stickerImage =
+                reward.stickerAssetKey && isImageAssetKey(reward.stickerAssetKey)
+                  ? images[reward.stickerAssetKey]
+                  : images.pip;
+              return (
+                <View
+                  key={reward.id}
+                  className="w-[30%] items-center gap-1.5"
+                  accessible
+                  accessibilityLabel={`${reward.name}: sticker verdiend`}
+                >
+                  <View className="h-[92px] w-[92px]">
+                    <Image
+                      source={stickerImage}
+                      className="h-[92px] w-[92px] rounded-full border-[5px] border-gold"
+                      contentFit="cover"
+                    />
+                    <View className="absolute -right-0.5 -bottom-0.5 h-9 w-9 items-center justify-center rounded-full border-[3px] border-cream bg-green">
+                      <Icon name="check" size={18} color={colors.white} />
+                    </View>
+                  </View>
+                  <Text className="text-center font-nunito-semi text-[13px] leading-[18px] text-ink">{reward.name}</Text>
                 </View>
               );
             })}
