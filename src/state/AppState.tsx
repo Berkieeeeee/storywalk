@@ -22,6 +22,7 @@ import {
 import { unregisterPushNotifications } from './pushNotifications';
 import { clearCache, deletePin, getPin, loadCache, loadPinLock, NO_PIN_LOCK, PinLock, savePinLock, setPin } from './storage';
 import { Sync } from './sync';
+import { purchaseReward } from './database';
 
 export type ChildSettings = {
   dailyGoal: number;
